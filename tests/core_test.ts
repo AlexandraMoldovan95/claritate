@@ -6,6 +6,8 @@ import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
 import { analyze, AnalysisError } from "../backend/core/analyze.ts";
 import { answerQuestion } from "../backend/core/ask.ts";
 import { parseNumber, parseDate, normalizeStatus, looksNumeric } from "../backend/core/normalize.ts";
+import { csvField } from "../backend/core/csv.ts";
+import { kvUploadLimiter } from "../backend/upload-limit.ts";
 
 const load = (f: string) => Deno.readTextFile(new URL(`../public/examples/${f}`, import.meta.url));
 const byCur = <T extends { currency: string }>(xs: T[], c: string) => xs.find((x) => x.currency === c)!;
@@ -142,4 +144,40 @@ Deno.test("CSV care nu e de vânzări: coloana numerică se poate folosi cu nume
   const b = await answerQuestion("Care elev are cea mai mare medie?", analysis, records, refuses);
   assertEquals(b.source, "reguli");
   assertEquals(b.answer!.rows.map((r) => [r.group, r.value]), [["Ana Ionescu", 9.5]]);
+});
+
+Deno.test("CSV descărcat: o formulă dintr-un fișier urcat nu poate rula în Excel", () => {
+  // text pe care Excel l-ar rula: primește un apostrof în față
+  assertEquals(csvField('=HYPERLINK("https://x.test","Click")'), `"'=HYPERLINK(""https://x.test"",""Click"")"`);
+  assertEquals(csvField("+cmd|' /C calc'!A0"), "'+cmd|' /C calc'!A0");
+  assertEquals(csvField("@SUM(A1:A9)"), "'@SUM(A1:A9)");
+  assertEquals(csvField("-2+3"), "'-2+3");
+  assertEquals(csvField("\t=1"), "'\t=1");
+  // numerele și textul obișnuit rămân cum sunt
+  assertEquals(csvField("-12,50"), "-12,50");
+  assertEquals(csvField("+3"), "+3");
+  assertEquals(csvField("1.234,56"), "1.234,56");
+  assertEquals(csvField("-"), "-");
+  assertEquals(csvField("Solaris Energy"), "Solaris Energy");
+  // separatorul, ghilimelele și rândurile noi pun celula în ghilimele, ca înainte
+  assertEquals(csvField("Med; Expert"), '"Med; Expert"');
+  assertEquals(csvField('a "b"'), '"a ""b"""');
+});
+
+Deno.test("limita de încărcări: 30 pe oră de la un client, 1.000 pe zi în total", async () => {
+  const counts = new Map<string, number>();
+  const expiries = new Map<string, number>();
+  const kv = {
+    incr: (k: string) => { const n = (counts.get(k) ?? 0) + 1; counts.set(k, n); return Promise.resolve(n); },
+    expire: (k: string, s: number) => { expiries.set(k, s); return Promise.resolve(1); },
+  };
+  let t = new Date("2026-12-06T10:15:00Z");
+  const lim = kvUploadLimiter(kv, { perClientPerHour: 3, perDay: 5 }, () => t);
+  assertEquals([await lim.check("1.1.1.1"), await lim.check("1.1.1.1"), await lim.check("1.1.1.1")], [null, null, null]);
+  assertEquals(await lim.check("1.1.1.1"), "client");          // al 4-lea în aceeași oră
+  assertEquals(await lim.check("2.2.2.2"), null);              // alt client are voie
+  assert(expiries.get("upload_rl:client:1.1.1.1:2026-12-06T10") === 3600, "fereastra pe oră expiră după o oră");
+  t = new Date("2026-12-06T11:05:00Z");                        // ora următoare: clientul are voie din nou
+  assertEquals(await lim.check("1.1.1.1"), null);
+  assertEquals(await lim.check("3.3.3.3"), "day");             // a 6-a reușită de azi depășește plafonul zilei (5)
 });

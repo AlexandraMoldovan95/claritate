@@ -10,6 +10,20 @@ export function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
+/**
+ * O celulă dintr-un CSV pe care utilizatorul îl descarcă (separator „;”, pentru Excel în română).
+ * Textul pe care Excel l-ar rula ca formulă (începe cu = + - @, tab sau CR) primește un apostrof
+ * în față: altfel cineva putea urca un fișier cu `=HYPERLINK(...)` într-o celulă și trimite linkul
+ * dashboard-ului, iar formula rula la cel care descarcă CSV-ul (review de securitate, 6.12.2026).
+ * Numerele simple („-12,50”, „+3”) și un „-” singur rămân cum sunt. Apoi celula intră în ghilimele
+ * dacă are separatorul, ghilimele sau un rând nou.
+ */
+export function csvField(value: string, sep = ";"): string {
+  let v = String(value ?? "");
+  if (v.length > 1 && /^[=+\-@\t\r]/.test(v) && !/^[+-]?\d[\d.,\s]*%?$/.test(v)) v = "'" + v;
+  return v.includes(sep) || /["\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
 /** Împarte textul în rânduri de celule, respectând ghilimelele. */
 export function parseRows(text: string, delimiter: Delimiter): string[][] {
   const rows: string[][] = [];

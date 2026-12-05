@@ -5,6 +5,7 @@ import type { Analysis } from "./analyze.js";
 import { monthName } from "./analyze.js";
 import type { CleanRecord } from "./clean.js";
 import { round2 } from "./clean.js";
+import { csvField } from "./csv.js";
 
 export type Measure = "delivered" | "value" | "count" | "qty";
 export const MEASURES: { id: Measure; label: string }[] = [
@@ -146,7 +147,7 @@ export function buildPivot(a: Analysis, records: CleanRecord[], spec: PivotSpec)
 
 /** Pivotul ca CSV (separator „;” + BOM, pentru Excel în română). */
 export function pivotCsv(p: Pivot): string {
-  const esc = (v: string) => /[";\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  const esc = (v: string) => csvField(v);   // a client named "=..." can't become a formula in Excel
   const num = (n: number) => String(n).replace(".", ",");
   const head = [`${p.rowLabel} \\ ${p.colLabel ?? ""}`.trim(), ...p.columns.map((c) => c.label), "Total"];
   const lines = [head, ...p.rows.map((r) => [r.key, ...r.cells.map(num), num(r.total)]), ["Total", ...p.colTotals.map(num), num(p.grand)]];

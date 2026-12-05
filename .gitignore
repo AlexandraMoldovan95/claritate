@@ -13,3 +13,8 @@ frontend/.impeccable/
 node_modules/
 package-lock.json
 .vercel/
+
+# Local secrets (the Upstash keys come from Vercel's environment): never committed
+.env
+.env.*
+!.env.example

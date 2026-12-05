@@ -89,7 +89,7 @@ The code is ready for an optional AI planner that would choose **only the plan**
 
 ## Testing and quality
 
-- **10 automated tests** (`deno task test`, original Val Town version): figures from 2 files cross-checked **to the cent** against independent reports built with the `data` plugin (in `docs/`), a **synthetic non-conforming CSV** (`;` separator, English numbers, no status column, reordered columns), invalid files, a "bad" plan from the model that must be rejected, real malformed plans seen live, and a CSV that **isn't sales data at all** (school grades).
+- **10 automated tests** (`deno task test`, original Val Town version): figures from 2 files cross-checked **to the cent** against independent reports built with the `data` plugin (in `docs/`), a **synthetic non-conforming CSV** (`;` separator, English numbers, no status column, reordered columns), invalid files, a "bad" plan from the model that must be rejected, real malformed plans seen live, and a CSV that **isn't sales data at all** (school grades). Two more since 6 Dec 2026, from a security review: a formula in an uploaded cell stays text in every downloaded CSV, and the upload limit (12 in all).
 - **Template-independence tests** (`scripts/validate-shapes.ts`): CSVs with columns in a different order, different (including English) names, and fewer/more columns than the demo files — including files missing a status, currency, or category column entirely. All detected and cleaned correctly.
 - **Real Excel test** (`scripts/validate-xlsx.ts`, `validate-upload-xlsx.ts`): an actual `.xlsx` file (not a renamed CSV) with two sheets — the app picks the sheet that has data, not just the first one — native Excel date and number cells, a blank row, a duplicate, and a total row whose label sits in the **last** column instead of the first. That last case caught a real bug (see the cleaning table above), fixed and re-verified.
 - **Vercel runtime verification** (`scripts/smoke-test-node-handler.ts`): spins up a real `http.createServer` to simulate exactly how Vercel invokes the deployed function (raw Node `req`/`res`, not a Fetch `Request`) — this is what caught a real Edge→Node regression during the migration.
@@ -140,7 +140,7 @@ deno.json                 `deno task test` (the 10 original tests)
 ```
 
 **Running locally (Vercel version):** no dev server wired up yet — `npm install` then `npx tsx scripts/smoke-test.ts` exercises the ported backend directly (upload, dashboard, ask, 404, 400); the `validate-*.ts` scripts exercise the template-agnostic parsing and Excel support the same way. A real local server would be `vercel dev` (Vercel CLI, after `vercel link`).
-**Tests:** `deno task test` runs the original 10 tests against `backend/core/*`. They were re-run on 15 Nov 2026 (under Node, with a small `Deno.test` shim, since Deno isn't installed on the dev machine): **10/10 pass**. That re-run caught a real regression — the earlier total-row fix had replaced, instead of extended, the "row starts with TOTAL" check — now fixed. Since 25 Nov 2026 they also run in CI on every push (`.github/workflows/tests.yml`: `npm install`, then `deno test`).
+**Tests:** `deno task test` runs the original 10 tests against `backend/core/*`, plus 2 added on 6 Dec 2026 (downloaded CSVs and the upload limit). They were re-run on 15 Nov 2026 (under Node, with a small `Deno.test` shim, since Deno isn't installed on the dev machine): **10/10 pass**. That re-run caught a real regression — the earlier total-row fix had replaced, instead of extended, the "row starts with TOTAL" check — now fixed. Since 25 Nov 2026 they also run in CI on every push (`.github/workflows/tests.yml`: `npm install`, then `deno test`).
 
 ## Next steps (deliberately out of scope for now)
 
@@ -150,9 +150,10 @@ deno.json                 `deno task test` (the 10 original tests)
 
 ## Known limits
 
-- Files up to **5 MB** / **50,000** rows, CSV or Excel.
+- Files up to **5 MB** / **50,000** rows, CSV or Excel; at most 30 uploads an hour from one visitor and 1,000 a day in total, so nobody can fill the free storage.
+- A downloaded CSV can't run formulas in Excel: text that starts like a formula (`=`, `+`, `-`, `@`) gets an apostrophe in front, so a file someone uploads can't plant one in a shared dashboard's download.
 - Excel files: only the **sheet with the most data** is read (a cover or summary sheet placed first is skipped automatically); other sheets are ignored.
 - Currencies are **not converted**: each keeps its own figures.
 - Anyone with a dashboard's link can view it (there's no login), so the page explicitly says **not to upload confidential data**.
-- Answers come from a **rule-based planner** (code, no AI): it understands the phrasings it was written for (about 80 questions tried by hand during development, on realistic spreadsheets and the demo files, answers checked against figures calculated separately; the automated suite covers the core with 10 tests) and refuses clearly when it doesn't understand, but free-form questions outside those patterns get a refusal rather than an answer.
+- Answers come from a **rule-based planner** (code, no AI): it understands the phrasings it was written for (about 80 questions tried by hand during development, on realistic spreadsheets and the demo files, answers checked against figures calculated separately; the automated suite covers the core with 12 tests) and refuses clearly when it doesn't understand, but free-form questions outside those patterns get a refusal rather than an answer.
 - Upstash Redis entries expire after **90 days** — an uploaded/shared dashboard older than that will 404. The 5 built-in examples are unaffected (they're static files, not stored in Redis).

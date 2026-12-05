@@ -19,6 +19,7 @@ import { getRequestListener } from "@hono/node-server";
 import { Redis } from "@upstash/redis";
 import { createApp } from "../backend/app.js";
 import { vercelKvStore } from "../backend/db.js";
+import { kvUploadLimiter } from "../backend/upload-limit.js";
 import { EXAMPLE_FILES } from "./_examples.generated.js";
 
 // Fara "export const config = { runtime: 'edge' }": functia ruleaza ca
@@ -44,6 +45,8 @@ const redis =
 
 const app = createApp({
   store: vercelKvStore(redis),
+  // cel mult 30 de fișiere pe oră de la același client și 1.000 pe zi în total (upload-limit.ts)
+  uploadLimiter: kvUploadLimiter(redis),
   // planner: omis intentionat - vezi nota de mai sus.
   readStatic: async (path: string) => {
     const file = Object.keys(EXAMPLE_FILES).find((f) => path === `/examples/${f}`);

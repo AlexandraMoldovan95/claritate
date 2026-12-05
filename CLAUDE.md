@@ -60,7 +60,8 @@ scripts/smoke-test-node-handler.ts simulează exact invocarea Vercel (http.creat
 scripts/validate-shapes.ts         CSV-uri cu coloane în altă ordine/denumire/mai puține sau mai multe — fără model fix
 scripts/validate-xlsx.ts           un .xlsx real (nu CSV redenumit), cu mai multe foi, date/numere native Excel
 scripts/validate-upload-xlsx.ts    /api/upload cu .xlsx prin multipart, inclusiv fișier fără extensia corectă în nume
-tests/core_test.ts          10 teste Deno: cifrele de referință, CSV sintetic neconform, plan invalid (rulate în CI la fiecare push: .github/workflows/tests.yml)
+tests/core_test.ts          12 teste Deno: cifrele de referință, CSV sintetic neconform, plan invalid, CSV descărcat fără formule, limita de încărcări (rulate în CI la fiecare push: .github/workflows/tests.yml)
+backend/upload-limit.ts     limita de încărcări (30/oră de la un client, 1.000/zi), cu INCR + EXPIRE în Upstash
 PLAN.md · CLAUDE.md · DESIGN.md · docs/ · README.md · README-VERCEL.md
 
 legacy/                     varianta originală Val Town/Deno (frontend/, examples/, main.ts, dev.ts) — doar istoric, nu mai rulează;
@@ -198,6 +199,8 @@ Reguli pentru dashboard-ul 4:
 - Limită 5 MB / 50.000 rânduri; fișier nerecunoscut (nici CSV, nici Excel valid) → mesaj prietenos, nu eroare 500.
 - **Parsarea Excel folosește `xlsx@0.20.3` de pe CDN-ul SheetJS, nu versiunea de pe npm** (`0.18.5`, cu 2 vulnerabilități de severitate mare nereparate acolo) — relevant pentru că aplicația parsează fișiere urcate de public. Dacă se actualizează pachetul, verifică din nou sursa (npm vs CDN-ul lor).
 - Datele urcate sunt vizibile oricui are linkul `/d/:id` — spus clar în UI („Nu urca date confidențiale”).
+- **Limită de încărcări** (review de securitate, 6.12.2026): `backend/upload-limit.ts`, cu INCR + EXPIRE în același Upstash. Cel mult 30 de fișiere pe oră de la un client (IP-ul pus de Vercel în `x-real-ip`) și 1.000 pe zi în total; peste, răspuns 429 cu mesaj în română. Fără ea, oricine putea umple cota gratuită (fiecare fișier stă 90 de zile). Lipsește intenționat în teste și local.
+- **CSV-urile descărcate nu pot rula formule în Excel** (același review): `csvField()` din `backend/core/csv.ts` pune un apostrof în fața textului care începe cu `= + - @`, tab sau CR (numerele simple, ca „-12,50”, rămân). Altfel, un fișier urcat cu `=HYPERLINK(...)` într-o celulă ajungea, prin linkul de partajare, în CSV-ul descărcat de altcineva. Folosit de „Descarcă toate (CSV)”, comparație și pivot; conversia Excel → CSV pentru analiză (`spreadsheetToCsv`) rămâne neschimbată.
 
 ## Design
 

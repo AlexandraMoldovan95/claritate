@@ -10,6 +10,7 @@ import { ROLE_LABELS, type Role } from "./core/detect.js";
 import { buildPivot, defaultPivotSpec, MEASURES, pivotCsv, pivotDimensions, type Measure } from "./core/pivot.js";
 import { buildDashboards } from "./core/aggregate.js";
 import { answerCompare, compare, type Side } from "./core/compare.js";
+import { csvField } from "./core/csv.js";
 import { OG_IMAGE } from "./og_image.js";
 
 export interface StoredUpload { id: string; filename: string; raw: string; overrides: Record<string, Role> }
@@ -25,10 +26,17 @@ export const DETAIL_ROWS = 100;
 
 export type Planner = (system: string, question: string) => Promise<unknown>;
 
+/** Limita de încărcări: „client” = prea multe de la același client în ultima oră, „day” = prea multe azi în total. */
+export interface UploadLimiter {
+  check(client: string): Promise<"client" | "day" | null>;
+}
+
 export interface Deps {
   store: Store;
   planner?: Planner;
   readStatic: (path: string) => Promise<{ body: string; type: string } | null>;
+  /** Pe Vercel: kvUploadLimiter din upload-limit.ts. Lipsă în teste și local: fără limită. */
+  uploadLimiter?: UploadLimiter;
 }
 
 export const EXAMPLES = [
@@ -89,6 +97,14 @@ export function createApp(deps: Deps) {
   app.post("/api/upload", async (c) => {
     const len = Number(c.req.header("content-length") ?? 0);
     if (len > MAX_BYTES + 64 * 1024) return c.json({ error: "Fișierul e prea mare (maxim 5 MB)." }, 413);
+    // Limita de încărcări, înainte de orice citire: fiecare fișier stă 90 de zile în Upstash.
+    // Clientul = IP-ul pe care Vercel îl pune singur în x-real-ip / x-forwarded-for.
+    if (deps.uploadLimiter) {
+      const ip = (c.req.header("x-real-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0] ?? "unknown").trim().slice(0, 64);
+      const over = await deps.uploadLimiter.check(ip);
+      if (over === "client") return c.json({ error: "Ai urcat multe fișiere în ultima oră. Încearcă din nou puțin mai târziu." }, 429);
+      if (over === "day") return c.json({ error: "Demo-ul a primit foarte multe fișiere azi. Încearcă din nou mâine." }, 429);
+    }
     let filename = "fisier.csv", text = "";
     const ctype = c.req.header("content-type") ?? "";
     if (ctype.includes("multipart/form-data")) {
@@ -203,7 +219,7 @@ export function createApp(deps: Deps) {
     if (c.req.query("format") === "csv") {
       const d = res.answer?.details[Number(c.req.query("side") ?? 0)]?.detail;
       if (!d) return c.json({ error: res.error ?? "Nu am ce descărca." }, 400);
-      const esc = (v: string) => /[";\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+      const esc = (v: string) => csvField(v);   // fără formule care să ruleze în Excel
       const csv = "\uFEFF" + [d.columns, ...d.rows].map((r) => r.map(esc).join(";")).join("\r\n");
       return c.body(csv, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="comenzi-folosite.csv"' });
     }
@@ -245,7 +261,7 @@ export function createApp(deps: Deps) {
     // „;” + BOM, ca Excel-ul în română să le deschidă direct pe coloane, cu diacritice.
     if (c.req.query("format") === "csv") {
       if (!res.answer) return c.json({ error: res.error ?? "Nu pot răspunde la asta din acest fișier." }, 400);
-      const esc = (v: string) => /[";\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+      const esc = (v: string) => csvField(v);   // fără formule care să ruleze în Excel
       const d = res.answer.detail;
       const csv = "\uFEFF" + [d.columns, ...d.rows].map((r) => r.map(esc).join(";")).join("\r\n");
       return c.body(csv, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="comenzi-folosite.csv"' });
