@@ -145,7 +145,7 @@ Dacă numele nu spune nimic, rolul se deduce din conținut. Utilizatorul vede ro
 | 3 | **Venit pierdut** | Retur + Anulată: total / monedă, % din total, pe tip (retur vs anulare), clienții cu cele mai multe pierderi | bare stivuite | fără `status` → mesaj „nu există coloană de status” |
 | 4 | **Cea mai bună / cea mai slabă lună** | venit livrat pe lună, luna maximă și minimă, variația față de luna anterioară | bare pe lună, extremele evidențiate | fără `date` → mesaj explicit |
 | 5 | **Top clienți și produse** | top 10 după venit livrat, cu ponderea din total | bare orizontale | folosește prima coloană `category` disponibilă |
-| 6 | **Sănătatea comenzilor** | distribuția pe status, rata de retur, rata de anulare, valoarea blocată în „În curs” | donut | fără `status` → mesaj explicit |
+| 6 | **Starea comenzilor** | distribuția pe status, rata de retur, rata de anulare, valoarea blocată în „În curs” | donut | fără `status` → mesaj explicit |
 
 „Luna” = anul + luna din coloana `date`. Best/worst month se calculează pe fiecare monedă.
 
@@ -155,14 +155,14 @@ Reguli pentru dashboard-ul 4:
 
 ## Tabel pivot (`pivot.ts`) și raport
 
-- **Pivot** = al 7-lea tab. Rânduri: orice coloană categorică, Lună, Status (sau Monedă, dacă sunt mai multe). Coloane: la fel sau „fără”. Valoare: valoare livrată (implicit), valoare pe toate statusurile, număr de comenzi, cantitate livrată. **Implicit: Client × Lună, valoare livrată** (decizie Meko). Totaluri pe rânduri, coloane și total general; sumele de bani sunt pe moneda aleasă sus (fără conversie). Peste 24 de coloane → restul în „Altele”. Descărcare CSV (`;` + BOM). Prima coloană și rândul de total rămân fixe la derulare; pe telefon tabelul se derulează doar în interiorul lui.
-- **Raport** = butonul „Raport PDF” din antet. Perioada: **tot fișierul sau o lună aleasă**. Conține (decizie Meko): cifre cheie + grafic pe luni (graficul doar pe tot fișierul), top clienți și produse, **pivotul configurat în tab**, venit pierdut + ce s-a curățat. „Salvează ca PDF” = tipărirea browserului (`window.print()`), cu stil `@media print` pe A4 — fără bibliotecă și fără server de PDF. Curățarea din raport se referă mereu la tot fișierul.
+- **Pivot** = al 7-lea tab. Rânduri: orice coloană categorică, Lună, Status (sau Monedă, dacă sunt mai multe). Coloane: la fel sau „fără”. Valoare: valoare livrată (implicit), valoare pe toate statusurile, număr de comenzi, cantitate livrată. **Implicit: Client × Lună, valoare livrată** (decizia Alexandrei). Totaluri pe rânduri, coloane și total general; sumele de bani sunt pe moneda aleasă sus (fără conversie). Peste 24 de coloane → restul în „Altele”. Descărcare CSV (`;` + BOM). Prima coloană și rândul de total rămân fixe la derulare; pe telefon tabelul se derulează doar în interiorul lui.
+- **Raport** = butonul „Raport PDF” din antet. Perioada: **tot fișierul sau o lună aleasă**. Conține (decizia Alexandrei): cifre cheie + grafic pe luni (graficul doar pe tot fișierul), top clienți și produse, **pivotul configurat în tab**, venit pierdut + ce s-a curățat. „Salvează ca PDF” = tipărirea browserului (`window.print()`), cu stil `@media print` pe A4 — fără bibliotecă și fără server de PDF. Curățarea din raport se referă mereu la tot fișierul.
 - **În afara scope-ului (pentru mai târziu):** VLOOKUP / îmbogățire cu un fișier de alt tip (ex. listă de costuri → profit), conturi/date private. Detalii în README → „Next steps”.
 
 ## Comparație între două fișiere (`compare.ts`)
 
 - Pentru **același tip de date**: două perioade (2025 vs 2026) sau două sedii. Butonul „Compară cu alt fișier” urcă al doilea fișier; linkul e `/c/<id1>/<id2>`. Fișierele se ordonează cronologic (primul = mai vechi). Etichete: anul, dacă fiecare fișier e într-un singur an; altfel numele fișierelor.
-- **Potrivirea coloanelor** (decizie Meko, „ca în SQL”): întâi după nume (fără cuvinte generice: „Nume client” = „Client”), apoi după **valorile comune** (≥ 2 valori comune și ≥ 20% suprapunere). Fiecare coloană e folosită o singură dată. Ce există doar într-un fișier e spus explicit și nu se compară.
+- **Potrivirea coloanelor** (decizia Alexandrei, „ca în SQL”): întâi după nume (fără cuvinte generice: „Nume client” = „Client”), apoi după **valorile comune** (≥ 2 valori comune și ≥ 20% suprapunere). Fiecare coloană e folosită o singură dată. Ce există doar într-un fișier e spus explicit și nu se compară.
 - **FULL OUTER JOIN pe valoare** pentru fiecare coloană comună (cheia = textul normalizat): venit livrat în fișierul 1 / 2, diferența, % și eticheta **nou / dispărut / crescut / scăzut** („nou”/„dispărut” după prezența în fișier, pe orice status).
 - **Cifre cheie alăturat**: venit livrat, comenzi livrate, valoare medie, toate comenzile, venit pierdut, rata de retur + anulare (diferența în puncte procentuale). Pe moneda aleasă, fără conversie.
 - **Lunile**: pe dată, dacă perioadele se suprapun (două sedii); altfel după numele lunii (ianuarie cu ianuarie).

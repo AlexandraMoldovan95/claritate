@@ -436,6 +436,9 @@ table.data tbody tr:nth-child(even) td { background: var(--zebra); }
 /* Subsolul: numele și licența, centrate, ca la celelalte aplicații din portofoliu. */
 footer { border-top: 1px solid var(--border); padding: 24px 0 40px; color: var(--text-muted); font-size: .85rem; }
 footer .container { text-align: center; }
+/* Second line: who built it, with a link to the case study on the portfolio. */
+.footer-credit { display: block; margin-top: 4px; }
+.footer-credit a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
 [hidden] { display: none !important; }
 

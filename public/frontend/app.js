@@ -98,7 +98,7 @@
     { id: "lost", label: "Venit pierdut" },
     { id: "months", label: "Cea mai bună / slabă lună" },
     { id: "top", label: "Top clienți și produse" },
-    { id: "health", label: "Sănătatea comenzilor" },
+    { id: "health", label: "Starea comenzilor" },
     { id: "pivot", label: "Tabel pivot" },
   ];
 
@@ -627,7 +627,7 @@
 
   function pHealth(panel, d, cur) {
     const x = d.health;
-    panel.append(head("Sănătatea comenzilor", "Cât din ce se comandă ajunge livrat și cât rămâne blocat sau se pierde."));
+    panel.append(head("Starea comenzilor", "Cât din ce se comandă ajunge livrat și cât rămâne blocat sau se pierde."));
     if (!x.available) { panel.append(emptyState("Fișierul nu are o coloană de status, deci nu pot calcula ratele de retur și anulare.")); return; }
     const k = el("div", { class: "kpis" });
     const delivered = x.statuses.find((s) => s.status === "Livrată");
@@ -1047,7 +1047,7 @@
       ...(c.dimensions.find((d) => /produs/i.test(d.name)) ? ["Compară vânzările pe produse"] : [])];
     body.append(el("section", { class: "card ask" }, [
       el("h2", { text: "Întreabă ceva despre comparație" }),
-      el("p", { class: "sub", style: "margin:0", text: "Aceeași întrebare se calculează pe ambele fișiere, după reguli fixe (fără AI), apoi se pun alăturat, cu diferența." }),
+      el("p", { class: "sub", style: "margin:0", text: "Întrebarea se calculează pe ambele fișiere, iar rezultatele apar alăturat, cu diferența." }),
       el("form", { class: "ask-form", onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) askC(input.value.trim()); } }, [
         el("label", { class: "visually-hidden", for: "cmpQuestion", text: "Întrebare" }), input,
         el("button", { class: "btn btn-primary", type: "submit", text: "Întreabă" }),
