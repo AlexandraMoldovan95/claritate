@@ -17,6 +17,8 @@ export interface Analysis {
   dashboards: Dashboards;
   preview: Record<string, unknown>[];
   suggestions: string[];
+  /** doar în analiza personalizată (core/view.ts): filtrele aplicate și listele din care se aleg */
+  view?: import("./view.js").ViewInfo;
 }
 
 export const MAX_BYTES = 5 * 1024 * 1024;

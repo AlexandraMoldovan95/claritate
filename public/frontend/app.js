@@ -91,7 +91,7 @@
   window.addEventListener("scroll", hideTip, { passive: true });
 
   // ------------------------------------------------------------------ stare
-  const state = { id: null, analysis: null, currency: null, tab: "summary", roles: {}, pivot: null };
+  const state = { id: null, analysis: null, currency: null, tab: "summary", roles: {}, pivot: null, filters: { from: null, to: null, status: null, cats: {} } };
 
   const TABS = [
     { id: "summary", label: "Sumar general" },
@@ -142,8 +142,10 @@
   const myHiddenCols = (id) => prefs.get(hiddenColsKey(id), []);
   const hiddenTabs = () => prefs.get("claritate-hidden-tabs", []);     // pe toate fișierele
   const hiddenCards = () => prefs.get("claritate-hidden-cards", []);   // pe toate fișierele
+  // Filtrele nu se salvează nicăieri: la redeschidere pornești de la tot fișierul, ca să nu uiți că ai filtrat.
+  const NO_FILTERS = () => ({ from: null, to: null, status: null, cats: {} });
   /** Ce pleacă la server odată cu o cerere, ca să calculeze pe alegerile omului. */
-  const viewFor = (id) => ({ roles: myRoles(id), hide: myHiddenCols(id) });
+  const viewFor = (id) => ({ roles: myRoles(id), hide: myHiddenCols(id), ...(id === state.id ? { filters: state.filters } : {}) });
 
   const statusLine = $("#uploadStatus");
   function setStatus(text, kind) {
@@ -199,9 +201,11 @@
   }
 
   function show(data, push, opts = {}) {
-    if (state.id !== data.id) state.pivot = null; // pivotul ales ține de fișier
+    if (state.id !== data.id) { state.pivot = null; state.filters = NO_FILTERS(); } // pivotul și filtrele țin de fișier
     state.id = data.id;
     state.analysis = data.analysis;
+    // filtrele cu care a calculat serverul (cele nevalide pentru acest fișier sunt scoase)
+    if (data.analysis.view) state.filters = { ...NO_FILTERS(), ...data.analysis.view.filters };
     const curs = data.analysis.dashboards.summary.currencies.map((c) => c.currency);
     if (!curs.includes(state.currency)) state.currency = curs[0] ?? "";
     if (push) history.pushState({ id: data.id }, "", `/d/${data.id}`);
@@ -238,6 +242,7 @@
     renderCleaning();
     renderCurrencies();
     renderTabs();
+    renderFilters();
     renderPanel();
     renderPersonalize();
     renderSuggestions();
@@ -417,6 +422,11 @@
     hideTip();
     const panel = $("#panel");
     panel.replaceChildren();
+    const v = state.analysis.view;
+    if (v && v.active && v.orders === 0) {   // filtrele n-au lăsat nicio comandă
+      panel.append(emptyState("Nicio comandă nu trece de filtrele alese. Schimbă sau șterge un filtru."));
+      return;
+    }
     const fn = { summary: pSummary, delivered: pDelivered, lost: pLost, months: pMonths, top: pTop, health: pHealth, pivot: pPivot }[state.tab];
     fn(panel, state.analysis.dashboards, state.currency);
     // cardurile ascunse din acest dashboard: spus sus, cu buton să le aduci înapoi
@@ -432,6 +442,72 @@
       const headEl = panel.querySelector(".panel-head");
       headEl ? headEl.after(note) : panel.prepend(note);
     }
+  }
+
+  // ------------------------------------------------------------------ filtre
+  // Perioadă, status și câte o valoare pe coloanele de categorie (client, produs…). Serverul filtrează
+  // rândurile și recalculează tot: dashboard-uri, pivot, raport, întrebări. Nu se salvează.
+  function setFilter(patch) {
+    state.filters = { ...state.filters, ...patch, cats: { ...state.filters.cats, ...(patch.cats || {}) } };
+    for (const [k, v] of Object.entries(state.filters.cats)) if (!v) delete state.filters.cats[k];
+    refreshView();
+  }
+
+  function clearFilters() { state.filters = NO_FILTERS(); refreshView(); }
+
+  function filterText(f) {
+    const parts = [];
+    if (f.from && f.to) parts.push(f.from === f.to ? monthLong(f.from) : `${monthLong(f.from)} – ${monthLong(f.to)}`);
+    else if (f.from) parts.push(`din ${monthLong(f.from)}`);
+    else if (f.to) parts.push(`până în ${monthLong(f.to)}`);
+    if (f.status) parts.push(`status ${f.status}`);
+    for (const [col, val] of Object.entries(f.cats)) parts.push(`${col}: ${val}`);
+    return parts.join(" · ");
+  }
+
+  function renderFilters() {
+    const bar = $("#filterBar"), sum = $("#filterSummary");
+    const v = state.analysis.view;
+    if (!v) { bar.hidden = true; sum.hidden = true; return; }
+    const f = state.filters, o = v.options;
+    const pick = (id, label, value, options, allLabel, onChange) => {
+      const sel = el("select", { id, onchange: (e) => onChange(e.target.value || null) }, [
+        el("option", { value: "", text: allLabel }),
+        ...options.map(([val, text]) => el("option", { value: val, text })),
+      ]);
+      sel.value = value ?? "";
+      return el("label", { class: "pv-field", for: id }, [el("span", { text: label }), sel]);
+    };
+    const fields = [];
+    if (o.months.length > 1) {
+      const months = o.months.map((m) => [m, monthLong(m)]);
+      fields.push(pick("f-from", "De la", f.from, months, "prima lună", (x) => setFilter({ from: x })));
+      fields.push(pick("f-to", "Până la", f.to, months, "ultima lună", (x) => setFilter({ to: x })));
+    }
+    if (o.statuses.length > 1) fields.push(pick("f-status", "Status", f.status, orderStatuses(o.statuses.map((s) => ({ status: s }))).map((s) => [s.status, s.status]), "toate", (x) => setFilter({ status: x })));
+    // client și produs primele, apoi celelalte coloane de categorie
+    const meta = state.analysis.meta;
+    const cols = [...o.columns].sort((a, b) => (b.name === meta.customerColumn) - (a.name === meta.customerColumn) || (b.name === meta.productColumn) - (a.name === meta.productColumn));
+    cols.forEach((c, i) => {
+      if (c.values.length < 2) return;
+      const field = pick(`f-cat-${i}`, c.name, f.cats[c.name], c.values.map((x) => [x, x]), "toate", (x) => setFilter({ cats: { [c.name]: x } }));
+      if (c.more) field.querySelector("select").append(el("option", { disabled: true, text: `… și încă ${nf0.format(c.more)} (primele ${nf0.format(c.values.length)} după numărul de comenzi)` }));
+      fields.push(field);
+    });
+    bar.hidden = !fields.length;
+    bar.replaceChildren(
+      el("div", { class: "filter-head" }, [
+        el("span", { class: "controls-label", id: "filterTitle", text: "Filtre" }),
+        v.active ? el("button", { type: "button", class: "btn-link", text: "Șterge filtrele", onclick: clearFilters }) : null,
+      ]),
+      el("div", { class: "filter-fields", role: "group", "aria-labelledby": "filterTitle" }, fields),
+    );
+    sum.hidden = !v.active;
+    sum.replaceChildren(...(v.active ? [
+      el("strong", { text: "Filtre active: " }), filterText(v.filters),
+      ` · ${nf0.format(v.orders)} din ${nComenzi(v.total)}`,
+      v.noDate ? ` (${nComenzi(v.noDate)} fără dată nu intră când filtrezi pe perioadă)` : "",
+    ] : []));
   }
 
   /** „Personalizează”: ce dashboard-uri și carduri vede omul. Ține doar în acest browser. */
@@ -1009,6 +1085,7 @@
       el("p", { class: "report-kicker", text: "Raport de vânzări" }),
       el("h1", { text: m.filename }),
       el("p", { class: "report-meta", text: `Perioada: ${period} · Sume în ${curLabel(cur)} · Generat pe ${dateRo(today.toISOString().slice(0, 10))} cu Claritate` }),
+      state.analysis.view && state.analysis.view.active ? el("p", { class: "report-meta", text: `Filtre: ${filterText(state.analysis.view.filters)} (${nf0.format(state.analysis.view.orders)} din ${nComenzi(state.analysis.view.total)})` }) : null,
     ]));
 
     // 1. cifre cheie + grafic pe luni
@@ -1342,6 +1419,8 @@
       } else {
         out.append(el("p", { class: "answer-text", text: a.text }));
       }
+      const fv = state.analysis.view;
+      if (fv && fv.active) out.append(el("p", { class: "note-line", text: `Calculat doar pe datele filtrate: ${filterText(fv.filters)}.` }));
       out.append(el("p", { class: "answer-plan" }, [
         "Am calculat: ", el("code", { text: a.planText }), ` · ${nf0.format(a.matched)} rânduri folosite · plan ales de `,
         el("span", { class: `pill ${res.source === "model" ? "info" : "good"}`, text: res.source === "model" ? "model AI" : "reguli fixe, fără AI" }),

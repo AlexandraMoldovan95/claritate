@@ -160,8 +160,9 @@
         <div class="seg" role="group" aria-labelledby="curLabel" id="currencySeg"></div>
         <span class="controls-label">Sumele în monede diferite nu se adună și nu se convertesc.</span>
       </div>
-      <!-- Ce vede fiecare: ține doar în browserul lui (dashboard-uri și carduri ascunse) -->
+      <!-- Ce vede fiecare: filtrele (nesalvate) și ce ascunde (ține doar în browserul lui) -->
       <div class="view-tools" id="viewTools">
+        <div class="filter-bar" id="filterBar" hidden></div>
         <details class="personalize" id="personalize">
           <summary class="btn btn-secondary">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
@@ -170,6 +171,7 @@
           <div class="personalize-panel" id="personalizePanel"></div>
         </details>
       </div>
+      <p class="filter-summary" id="filterSummary" aria-live="polite" hidden></p>
 
       <div class="tabs" role="tablist" aria-label="Dashboard-uri" id="tabs"></div>
       <div id="panel" role="tabpanel" tabindex="-1"></div>

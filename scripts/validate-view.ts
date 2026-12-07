@@ -49,7 +49,26 @@ assert(rep.status === 200 && ((await rep.json()) as { meta: { customerColumn: st
 const ask = await app.request(`/api/ask?id=${id}`, json({ question: "Care este venitul livrat total?", view: { roles: {} } }));
 assert(ask.status === 200, "întrebările merg cu alegerile omului în corp");
 
-// 4. ce nu e valid se ignoră, nu strică nimic
+// 4. filtrele: dashboard-urile, pivotul, raportul și întrebările lucrează pe rândurile rămase
+type V = A & { analysis: { view: { active: boolean; orders: number; total: number; filters: { cats: Record<string, string> } }; dashboards: { summary: { orders: number } } } };
+const filters = { from: "2026-06", to: "2026-08", status: "Livrată", cats: { Client: "Hermes Logistics" } };
+const fv = await (await app.request(`/api/view?id=${id}`, json({ view: { filters } }))).json() as V;
+assert(fv.analysis.view.active && fv.analysis.view.orders === 5 && fv.analysis.view.total === 129, `filtrat: ${fv.analysis.view.orders} din ${fv.analysis.view.total} comenzi (Hermes Logistics, livrate, iun.–aug.)`);
+assert(fv.analysis.dashboards.summary.orders === 5, "sumarul numără doar comenzile rămase");
+const fp = await (await app.request(`/api/pivot?id=${id}&measure=count`, json({ view: { filters } }))).json() as { pivot: { grand: number } };
+assert(fp.pivot.grand === 5, `pivotul (număr de comenzi) vede doar cele 5 (${fp.pivot.grand})`);
+const fr = await (await app.request(`/api/report?id=${id}`, json({ view: { filters } }))).json() as { dashboards: { summary: { orders: number } } };
+assert(fr.dashboards.summary.orders === 5, "raportul e pe datele filtrate");
+const fa = await (await app.request(`/api/ask?id=${id}`, json({ question: "Câte comenzi sunt?", view: { filters } }))).json() as { answer: { matched: number } };
+assert(fa.answer.matched === 5, `întrebarea e pe datele filtrate (${fa.answer.matched} rânduri folosite)`);
+const other = await (await app.request(`/api/view?id=${id}`)).json() as V;
+assert(!other.analysis.view.active && other.analysis.view.orders === 129, "altcineva vede tot fișierul");
+const up2 = await (await app.request("/api/upload", json({ filename: "v2.csv", text: csv }))).json() as { id: string };
+const cmpRes = await (await app.request(`/api/compare?a=${id}&b=${up2.id}`, json({ views: { [id]: { filters } } }))).json() as { compare: { kpis: { label: string; a: number }[] } };
+const allOrders = cmpRes.compare.kpis.find((k) => /toate/i.test(k.label));
+assert(!allOrders || allOrders.a === 129, `comparația ignoră filtrele dashboard-ului (${allOrders ? allOrders.label + ": " + allOrders.a : "fără rând „toate comenzile”"})`);
+
+// 5. ce nu e valid se ignoră, nu strică nimic
 const junk = await app.request(`/api/view?id=${id}`, json({ view: { roles: { "x": "date", [client.index]: "admin" }, hide: ["1", -3, 99999] } }));
 const j = await junk.json() as A;
 assert(junk.status === 200 && j.analysis.meta.customerColumn === client.name && j.analysis.columns.every((c) => !c.hidden), "alegeri invalide: ignorate, dashboard-ul neschimbat");

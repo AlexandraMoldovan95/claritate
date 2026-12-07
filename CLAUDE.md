@@ -60,9 +60,9 @@ scripts/smoke-test-node-handler.ts simulează exact invocarea Vercel (http.creat
 scripts/validate-shapes.ts         CSV-uri cu coloane în altă ordine/denumire/mai puține sau mai multe — fără model fix
 scripts/validate-xlsx.ts           un .xlsx real (nu CSV redenumit), cu mai multe foi, date/numere native Excel
 scripts/validate-upload-xlsx.ts    /api/upload cu .xlsx prin multipart, inclusiv fișier fără extensia corectă în nume
-tests/core_test.ts          13 teste Deno: cifrele de referință, CSV sintetic neconform, plan invalid, CSV descărcat fără formule, limita de încărcări, rolurile corectate de un om (rulate în CI la fiecare push: .github/workflows/tests.yml)
+tests/core_test.ts          14 teste Deno: cifrele de referință, CSV sintetic neconform, plan invalid, CSV descărcat fără formule, limita de încărcări, rolurile corectate de un om, filtrele (rulate în CI la fiecare push: .github/workflows/tests.yml)
 backend/upload-limit.ts     limita de încărcări (30/oră de la un client, 1.000/zi), cu INCR + EXPIRE în Upstash
-backend/core/view.ts        ce vrea să vadă fiecare om (roluri corectate, coloane ascunse), venit cu cererea și nesalvat: parseView, analyzeView
+backend/core/view.ts        ce vrea să vadă fiecare om (roluri corectate, coloane ascunse, filtre), venit cu cererea și nesalvat: parseView, applyFilters, analyzeView
 scripts/validate-view.ts    rutele reale: alegerile unui om nu ajung la altul și nu se salvează; /api/set-roles nu mai există
 PLAN.md · CLAUDE.md · DESIGN.md · docs/ · README.md · README-VERCEL.md
 
@@ -212,9 +212,10 @@ Decizia Alexandrei: rolurile rămân cele detectate pentru toți, iar fiecare om
 - **Rolurile coloanelor** (`claritate-roles:<id>`): dropdown-ul din „Ce am înțeles din fișier” e activ pentru oricine; corectura e personală. „Revino la ce a detectat aplicația” le șterge. Upload-urile de dinainte de 7.12.2026 pot avea roluri salvate pe server (`overrides`): acelea sunt baza, peste care vin corecturile omului.
 - **Coloane ascunse** (`claritate-hidden-cols:<id>`, butonul „Ascunde” din tabelul de roluri): o coloană de categorie ascunsă e ignorată în calcul (dispare din topuri, pivot, filtre și din tabelele de comenzi), dar în listă își păstrează rolul (`roleShown`). O coloană folosită în calcule (dată, sumă, monedă, status…) rămâne în calcule și e doar ascunsă din tabelele de comenzi; o notă spune asta. Altfel, ascunderea monedei ar fi adunat RON cu EUR.
 - **Dashboard-uri și carduri ascunse** (`claritate-hidden-tabs`, `claritate-hidden-cards`, pentru toate fișierele de pe acel dispozitiv): bifele din „Personalizează” și butonul cu ochi tăiat din colțul fiecărui card de grafic (44 px). Măcar un dashboard rămâne. Sub titlul unui dashboard cu carduri ascunse: „N carduri ascunse… Arată-le”. Cifrele cheie (KPI) nu se ascund. Raportul PDF sare peste dashboard-urile ascunse (top, pivot, venit pierdut).
+- **Filtre** (bara „Filtre” de deasupra taburilor): perioadă (de la… până la…, pe luni), status și câte o valoare pe fiecare coloană de categorie (client și produs primele; listele au cele mai frecvente 300 de valori). Serverul filtrează rândurile înainte de calcul (`applyFilters`) și reface dashboard-urile; pivotul, raportul și întrebările lucrează pe aceleași rânduri. Structura fișierului și curățarea rămân despre tot fișierul. Sub bară: „Filtre active: … · N din M comenzi” (și câte comenzi fără dată au rămas pe dinafară la filtrul de perioadă); sub un răspuns: „Calculat doar pe datele filtrate”; în raport, un rând „Filtre”. Nicio comandă rămasă → un mesaj, nu grafice goale. **Filtrele nu se salvează**, nici în browser: la redeschidere pornești de la tot fișierul. Un filtru pe o coloană care nu mai e categorie se scoate; capetele de perioadă inversate se întorc. Comparația ignoră filtrele.
 - **Comparația** folosește rolurile corectate de om pentru fiecare dintre cele două fișiere (`views: { <id>: … }`); celelalte personalizări sunt doar pe dashboard.
 - `privacy.html` spune ce ține browserul și că alegerile pleacă la server doar pentru calcul.
-- Verificat: `scripts/validate-view.ts` (14 verificări pe rutele reale) și în două browsere: ce personalizează unul nu se vede la celălalt, rămâne după reîncărcare și se poate anula.
+- Verificat: `scripts/validate-view.ts` (24 de verificări pe rutele reale) și în două browsere: ce personalizează unul nu se vede la celălalt, rămâne după reîncărcare și se poate anula; filtrele recalculează dashboard-ul, pivotul și întrebările, nu ajung la altcineva și nu rămân după reîncărcare.
 
 ## Design
 

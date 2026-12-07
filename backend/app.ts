@@ -4,14 +4,14 @@
 
 import { Hono } from "hono";
 import { read as readWorkbook, SSF, utils as xlsxUtils } from "xlsx";
-import { analyze, AnalysisError, MAX_BYTES } from "./core/analyze.js";
+import { AnalysisError, MAX_BYTES } from "./core/analyze.js";
 import { answerQuestion, schemaFor, validatePlan } from "./core/ask.js";
 import { ROLE_LABELS, type Role } from "./core/detect.js";
 import { buildPivot, defaultPivotSpec, MEASURES, pivotCsv, pivotDimensions, type Measure } from "./core/pivot.js";
 import { buildDashboards } from "./core/aggregate.js";
 import { answerCompare, compare, type Side } from "./core/compare.js";
 import { csvField } from "./core/csv.js";
-import { analyzeView, DEFAULT_VIEW, parseView, type ViewOptions } from "./core/view.js";
+import { analyzeView, DEFAULT_VIEW, NO_FILTERS, parseView, type ViewOptions } from "./core/view.js";
 import { OG_IMAGE } from "./og_image.js";
 
 // overrides: rolurile salvate la upload-urile de dinainte de 7.12.2026, când se puteau schimba pe server.
@@ -129,7 +129,8 @@ export function createApp(deps: Deps) {
         text = String(body.text ?? "");
       }
     }
-    const { analysis } = analyze(text, filename);        // aruncă AnalysisError pe fișiere proaste
+    // aruncă AnalysisError pe fișiere proaste; analyzeView adaugă listele din care se aleg filtrele
+    const { analysis } = analyzeView(text, filename, undefined, DEFAULT_VIEW);
     const id = await deps.store.save(filename, text);
     return c.json({ id, analysis });
   });
@@ -214,7 +215,8 @@ export function createApp(deps: Deps) {
     const up = await load(id);
     if (!up) return null;
     const raw = views && typeof views === "object" ? (views as Record<string, unknown>)[id] : undefined;
-    const { analysis, records } = analyzeFor(up, raw === undefined ? DEFAULT_VIEW : parseView(raw));
+    // la comparație contează doar rolurile și coloanele ascunse ale omului; filtrele țin de dashboard
+    const { analysis, records } = analyzeFor(up, raw === undefined ? DEFAULT_VIEW : { ...parseView(raw), filters: NO_FILTERS });
     return { id: up.id, filename: up.filename, analysis, records };
   };
   app.on(["GET", "POST"], "/api/compare", async (c) => {

@@ -5,7 +5,11 @@
 
 import { analyze, type Analysis } from "./analyze.js";
 import type { CleanRecord } from "./clean.js";
+import { buildDashboards } from "./aggregate.js";
 import { ROLE_LABELS, type Role } from "./detect.js";
+
+/** Filtrele: perioadă (luni AAAA-LL, inclusiv capetele), status și câte o valoare pe coloane de categorie. */
+export interface Filters { from: string | null; to: string | null; status: string | null; cats: Record<string, string> }
 
 export interface ViewOptions {
   /** rolurile corectate de om (indexul coloanei → rol), peste cele detectate */
@@ -13,11 +17,29 @@ export interface ViewOptions {
   /** coloanele ascunse de om (indexuri). O coloană de categorie ascunsă nu mai intră nicăieri;
    *  una folosită în calcule (dată, sumă, monedă, status…) rămâne în calcule și e doar ascunsă din tabele. */
   hide: number[];
+  /** ce rânduri intră în calcul; nu se salvează nici în browser (la redeschidere pornești de la tot fișierul) */
+  filters: Filters;
 }
 
-export const DEFAULT_VIEW: ViewOptions = { roles: {}, hide: [] };
+export const NO_FILTERS: Filters = { from: null, to: null, status: null, cats: {} };
+export const DEFAULT_VIEW: ViewOptions = { roles: {}, hide: [], filters: NO_FILTERS };
+
+/** Ce primește pagina ca să-și facă filtrele, și ce s-a aplicat. */
+export interface ViewInfo {
+  filters: Filters;                 // filtrele aplicate (cele nevalide pentru acest fișier, scoase)
+  active: boolean;
+  orders: number; total: number;    // câte comenzi au rămas după filtre, din câte
+  noDate: number;                   // comenzi fără dată, lăsate pe dinafară de filtrul de perioadă
+  options: {
+    months: string[];
+    statuses: string[];
+    columns: { name: string; values: string[]; more: number }[];   // more = câte valori n-au mai încăput în listă
+  };
+}
 
 const MAX_COLUMNS = 300;
+const MAX_VALUES = 300;     // valori pe coloană în lista de filtre (cele mai frecvente)
+const MONTH_RE = /^\d{4}-\d{2}$/;
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 
@@ -33,7 +55,56 @@ export function parseView(raw: unknown): ViewOptions {
   const hide = Array.isArray(v.hide)
     ? [...new Set(v.hide.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 1000))].slice(0, MAX_COLUMNS)
     : [];
-  return { roles, hide };
+  return { roles, hide, filters: parseFilters(v.filters) };
+}
+
+function parseFilters(raw: unknown): Filters {
+  if (!isObj(raw)) return NO_FILTERS;
+  const month = (x: unknown) => typeof x === "string" && MONTH_RE.test(x) ? x : null;
+  let from = month(raw.from), to = month(raw.to);
+  if (from && to && from > to) [from, to] = [to, from];   // capetele inversate: le întorc, nu dau eroare
+  const status = typeof raw.status === "string" && raw.status.trim() ? raw.status.slice(0, 60) : null;
+  const cats: Record<string, string> = {};
+  if (isObj(raw.cats)) {
+    for (const [col, val] of Object.entries(raw.cats).slice(0, 20)) {
+      if (col.length <= 120 && typeof val === "string" && val !== "") cats[col] = val.slice(0, 200);
+    }
+  }
+  return { from, to, status, cats };
+}
+
+/** Lista din care omul își alege filtrele: din TOT fișierul, nu din ce a rămas după filtre. */
+function filterOptions(a: Analysis, records: CleanRecord[]): ViewInfo["options"] {
+  const months = [...new Set(records.map((r) => r.month).filter(Boolean) as string[])].sort();
+  const statuses = a.meta.hasStatus ? [...new Set(records.map((r) => r.status).filter(Boolean) as string[])] : [];
+  const columns = a.columns.filter((c) => c.role === "category").map((c) => {
+    const count = new Map<string, number>();
+    for (const r of records) { const v = r.cats[c.name]; if (v) count.set(v, (count.get(v) ?? 0) + 1); }
+    const sorted = [...count.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], "ro")).map(([v]) => v);
+    return { name: c.name, values: sorted.slice(0, MAX_VALUES).sort((x, y) => x.localeCompare(y, "ro")), more: Math.max(0, sorted.length - MAX_VALUES) };
+  });
+  return { months, statuses, columns };
+}
+
+/** Rândurile care trec de filtre. Un filtru pe o coloană care nu (mai) e categorie se scoate. */
+export function applyFilters(a: Analysis, records: CleanRecord[], f: Filters): { records: CleanRecord[]; filters: Filters; noDate: number } {
+  const catCols = new Set(a.columns.filter((c) => c.role === "category").map((c) => c.name));
+  const cats = Object.fromEntries(Object.entries(f.cats).filter(([col]) => catCols.has(col)));
+  const status = a.meta.hasStatus ? f.status : null;
+  const period = !!(f.from || f.to) && a.meta.hasDate;
+  const from = period ? f.from : null, to = period ? f.to : null;
+  let noDate = 0;
+  const out = records.filter((r) => {
+    if (period) {
+      if (!r.month) { noDate++; return false; }
+      if (from && r.month < from) return false;
+      if (to && r.month > to) return false;
+    }
+    if (status && r.status !== status) return false;
+    for (const [col, val] of Object.entries(cats)) if (r.cats[col] !== val) return false;
+    return true;
+  });
+  return { records: out, filters: { from, to, status, cats }, noDate };
 }
 
 /** Rolurile cu care se calculează: cele salvate la upload-urile vechi, apoi corecturile omului. */
@@ -59,5 +130,19 @@ export function analyzeView(raw: string, filename: string, stored: Record<string
     const b = before.get(c.index) ?? { role: c.role, detectedBy: c.detectedBy };
     return hidden.has(c.index) ? { ...c, hidden: true, roleShown: b.role, detectedBy: b.detectedBy } : { ...c, hidden: false, roleShown: c.role };
   });
-  return res;
+
+  // filtrele: dashboard-urile, pivotul, raportul și întrebările lucrează doar pe rândurile rămase.
+  // Structura fișierului și raportul de curățare rămân despre tot fișierul.
+  const a = res.analysis;
+  const all = res.records;
+  const f = applyFilters(a, all, view.filters);
+  const active = f.records.length !== all.length || !!(f.filters.from || f.filters.to || f.filters.status || Object.keys(f.filters.cats).length);
+  if (active) {
+    a.dashboards = buildDashboards(f.records, {
+      hasStatus: a.meta.hasStatus, hasDate: a.meta.hasDate,
+      customer: a.meta.customerColumn ?? undefined, product: a.meta.productColumn ?? undefined,
+    });
+  }
+  a.view = { filters: f.filters, active, orders: f.records.length, total: all.length, noDate: f.noDate, options: filterOptions(a, all) };
+  return { analysis: a, records: f.records };
 }

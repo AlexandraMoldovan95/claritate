@@ -8,7 +8,7 @@ import { answerQuestion } from "../backend/core/ask.ts";
 import { parseNumber, parseDate, normalizeStatus, looksNumeric } from "../backend/core/normalize.ts";
 import { csvField } from "../backend/core/csv.ts";
 import { kvUploadLimiter } from "../backend/upload-limit.ts";
-import { DEFAULT_VIEW, parseView, rolesFor } from "../backend/core/view.ts";
+import { analyzeView, DEFAULT_VIEW, parseView, rolesFor } from "../backend/core/view.ts";
 
 const load = (f: string) => Deno.readTextFile(new URL(`../public/examples/${f}`, import.meta.url));
 const byCur = <T extends { currency: string }>(xs: T[], c: string) => xs.find((x) => x.currency === c)!;
@@ -198,4 +198,26 @@ Deno.test("rolurile corectate de un om: verificate, doar pentru calculul lui", a
   const mine = analyze(csv, "v.csv", rolesFor({}, parseView({ roles: { [clientIdx]: "ignore" } }))).analysis;
   assert(mine.meta.customerColumn !== base.meta.customerColumn, "altă coloană devine „client”");
   assertEquals(analyze(csv, "v.csv").analysis.meta.customerColumn, base.meta.customerColumn);   // ceilalți: neschimbat
+});
+
+Deno.test("filtrele: perioadă, status, client; cifrele se recalculează doar pe rândurile rămase", async () => {
+  const csv = await load("vanzari_2026.csv");
+  const all = analyzeView(csv, "v.csv", {}, DEFAULT_VIEW);
+  assertEquals([all.analysis.view!.active, all.analysis.view!.orders], [false, 129]);
+  // perioada iunie–august, doar livrate, doar Hermes Logistics: fiecare rând rămas respectă toate trei
+  const f = { from: "2026-08", to: "2026-06", status: "Livrată", cats: { Client: "Hermes Logistics", Necunoscuta: "x" } };
+  const v = analyzeView(csv, "v.csv", {}, parseView({ filters: f }));
+  const info = v.analysis.view!;
+  assertEquals([info.filters.from, info.filters.to], ["2026-06", "2026-08"]);   // capetele inversate, întoarse
+  assertEquals(info.filters.cats, { Client: "Hermes Logistics" });               // coloana necunoscută, scoasă
+  assert(info.active && info.orders > 0 && info.orders < 129, "au rămas " + info.orders + " comenzi");
+  assert(v.records.every((r) => r.month! >= "2026-06" && r.month! <= "2026-08" && r.status === "Livrată" && r.cats.Client === "Hermes Logistics"));
+  // dashboard-urile sunt pe rândurile rămase: venitul livrat în RON = suma lor, calculată separat
+  const ron = v.records.filter((r) => r.currency === "RON").reduce((s, r) => s + (r.value ?? 0), 0);
+  assertEquals(byCur(v.analysis.dashboards.delivered.byCurrency, "RON").total, Math.round(ron * 100) / 100);
+  assertEquals(v.analysis.dashboards.summary.orders, info.orders);
+  // structura și curățarea rămân despre tot fișierul; listele de filtre la fel
+  assertEquals(v.analysis.report.kept, 129);
+  assertEquals(info.options.months.length, all.analysis.view!.options.months.length);
+  assertEquals(info.options.columns.find((c) => c.name === "Client")!.values.length, 14);
 });
