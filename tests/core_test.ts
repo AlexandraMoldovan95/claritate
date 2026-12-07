@@ -5,6 +5,7 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
 import { analyze, AnalysisError } from "../backend/core/analyze.ts";
 import { answerQuestion } from "../backend/core/ask.ts";
+import { answerCompare } from "../backend/core/compare.ts";
 import { parseNumber, parseDate, normalizeStatus, looksNumeric } from "../backend/core/normalize.ts";
 import { csvField } from "../backend/core/csv.ts";
 import { kvUploadLimiter } from "../backend/upload-limit.ts";
@@ -80,6 +81,31 @@ Deno.test("ID dublu: rândurile exact ca în fișier, iar omul poate scoate unul
   // ce vine din pagină e verificat: doar numere întregi pozitive, fără dubluri
   assertEquals(parseView({ exclude: ["8", -1, 1.5, 51, 51, null] }).exclude, [51]);
   assertEquals(parseView({}).exclude, []);
+});
+
+Deno.test("întrebări: „a scăzut” pe un fișier e refuzat (nu clasamentul obișnuit); „compară iunie cu iulie”; „rata retururilor”", async () => {
+  const { analysis, records } = analyze(await load("vanzari_2026.csv"), "v.csv");
+  const ask = (q: string) => answerQuestion(q, analysis, records);
+  for (const q of ["Ce client a scăzut cel mai mult?", "Care produs a crescut cel mai mult?", "Au scăzut vânzările?", "Cine a avut cea mai mare creștere din iunie în iulie?"]) {
+    const r = await ask(q);
+    assert(!r.answer && /două perioade/.test(r.error ?? ""), `${q} → ${r.error ?? "a răspuns în loc să refuze"}`);
+  }
+  // permis: o lună față de alta, totalul fiecărei luni și diferența
+  const mm = await ask("Cu cât au crescut vânzările în iulie față de iunie?");
+  assert(mm.answer && mm.plan!.compare, "lună față de lună rămâne permis");
+  const series = await ask("Cum au crescut vânzările pe luni?");
+  assert(series.answer && series.plan!.groupBy === "luna", `seria pe luni rămâne permisă (${series.error ?? ""})`);
+  // „compară … cu …” = „… față de …”: pe luni, nu o singură sumă
+  const cmp = await ask("Compară vânzările din iunie cu iulie");
+  assert(cmp.plan!.compare && cmp.plan!.groupBy === "luna", "„compară iunie cu iulie” = pe luni, cu diferența");
+  // „rata retururilor” = „rata de retur”
+  const r1 = await ask("Care e rata retururilor?"), r2 = await ask("Care e rata de retur?");
+  assert(r1.answer, r1.error);
+  assertEquals(r1.answer!.text, r2.answer!.text);
+  // la comparația între două fișiere, „ce client a scăzut cel mai mult” merge în continuare
+  const side = async (f: string) => ({ id: f, filename: f, ...analyze(await load(f), f) });
+  const two = answerCompare("Ce client a scăzut cel mai mult?", await side("vanzari_2025.csv"), await side("vanzari_2026.csv"));
+  assert(two.answer && !two.error, `comparația: ${two.error}`);
 });
 
 Deno.test("toate cele 4 exemple se încarcă fără erori", async () => {

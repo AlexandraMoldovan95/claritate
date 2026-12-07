@@ -295,23 +295,71 @@ details.fold > summary h2 { margin: 0; }
   background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); font-size: .85rem;
 }
 .warn-box svg { width: 18px; height: 18px; flex: none; color: var(--warn-icon); margin-top: 1px; }
-/* un ID duplicat: text, îndrumare, rândurile exact ca în fișier și alegerea omului */
+/* avertismentul din „Top clienți” (text + butonul spre rânduri) */
 .conflict-body { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .conflict-body > p { margin: 0; }
 .conflict-body > .btn { justify-self: start; }
-.conflict-box { scroll-margin-top: 96px; }   /* sub antetul fix, când se ajunge aici din „Top clienți” */
-.conflict-box:focus { outline: 2px solid var(--warn-icon); outline-offset: 2px; }
-.conflict-box details.conflict-rows { margin-top: 0; }
-.conflict-box details.conflict-rows > summary { color: var(--warn-text); text-decoration: underline; }
-.conflict-box .table-scroll { background: var(--surface); color: var(--text); }
-.conflict-box table.data th.diff, .conflict-box table.data td.diff { background: var(--warn-bg); color: var(--warn-text); font-weight: 700; box-shadow: inset 0 -2px 0 var(--warn-border); }
-.conflict-box table.data tr.is-excluded td { text-decoration: line-through; color: var(--text-muted); }
-.conflict-box .note-line { color: var(--warn-text); }
-.conflict-choice { border: 0; margin: 0; padding: 0; min-width: 0; }
-.conflict-choice legend { font-weight: 700; padding: 0; margin-bottom: 2px; }
-.radio-row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.radio-row input { width: 20px; height: 20px; accent-color: var(--primary); flex: none; margin: 0; }
-.radio-row label { cursor: pointer; }
+
+/* un număr de comandă dublat, în „Ce am curățat”: o casetă de verificat (card neutru), nu o eroare */
+.check-card {
+  margin-top: 14px; padding: 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card);
+  scroll-margin-top: 96px;   /* sub antetul fix, când se ajunge aici din „Top clienți” */
+}
+/* conturul doar la tastatură (ca în restul aplicației): un click cu mouse-ul în casetă nu o mai „încadrează” */
+.check-card:focus { outline: none; }
+.check-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-card); }
+.check-head { display: flex; align-items: flex-start; gap: 12px; }
+.check-head .icon-badge { width: 36px; height: 36px; border-radius: 10px; flex: none; }
+.check-title { flex: 1; min-width: 0; }
+.check-title h3 { margin: 0 0 2px; font-size: .98rem; font-weight: 700; overflow-wrap: anywhere; }
+.check-head .pill { flex: none; margin-top: 2px; }
+.check-hint {
+  display: flex; gap: 10px; margin: 0; padding: 10px 14px; border-radius: 10px; font-size: .88rem;
+  background: var(--primary-50); border: 1px solid var(--primary-100); color: var(--text-2);
+}
+.check-hint svg { width: 18px; height: 18px; flex: none; color: var(--primary-700); margin-top: 1px; }
+/* „Arată rândurile din fișier”: un buton vizibil, nu un link subliniat */
+.check-rows > summary {
+  list-style: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 16px;
+  border: 1px solid var(--border-control); border-radius: 999px; background: var(--surface);
+  color: var(--primary-700); font-size: .88rem; font-weight: 600; cursor: pointer;
+}
+.check-rows > summary::-webkit-details-marker { display: none; }
+.check-rows > summary:hover { background: var(--primary-50); border-color: var(--primary); }
+.check-rows > summary .chev-wrap svg { width: 16px; height: 16px; display: block; transition: transform .2s ease-out; }
+.check-rows[open] > summary .chev-wrap svg { transform: rotate(180deg); }
+.check-rows:not([open]) .when-open, .check-rows[open] .when-closed { display: none; }
+.check-rows .table-scroll { margin-top: 10px; }
+.check-card table.data th.diff, .check-card table.data td.diff { background: var(--primary-50); color: var(--primary-700); font-weight: 600; }
+/* numărul dublat (același pe toate rândurile): cald, ca eticheta „De verificat” */
+.check-card table.data th.same, .check-card table.data td.same { background: var(--pill-warn-bg); color: var(--pill-warn-text); font-weight: 700; }
+.th-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; font-size: .7rem; font-weight: 600; vertical-align: 1px; }
+.check-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 0; font-size: .82rem; color: var(--text-2); }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.swatch.same { background: var(--pill-warn-bg); border: 1px solid var(--pill-warn-text); }
+.swatch.diff { background: var(--primary-50); border: 1px solid var(--primary-700); }
+/* bifa „Intră în calcul”: prima coloană, fixă la derularea laterală (se vede mereu, și pe telefon) */
+.check-card table.data .count-col { position: sticky; left: 0; z-index: 1; width: 1%; text-align: center; white-space: nowrap; }
+.check-card table.data th.count-col { background: var(--surface-2); z-index: 2; }
+.check-card table.data td.count-col { background: var(--surface); }
+.check-card .count-col input { width: 22px; height: 22px; margin: 0; vertical-align: middle; accent-color: var(--primary); cursor: pointer; }
+.check-card .count-col input:disabled { cursor: not-allowed; }
+/* rândul scos din calcul: estompat și tăiat (bifa rămâne clară) */
+.check-card table.data tr.is-excluded td:not(.count-col) { text-decoration: line-through; opacity: .55; }
+.check-summary { display: grid; gap: 2px; }
+.check-count { margin: 0; font-size: .9rem; color: var(--text-2); }
+.check-summary .btn-link { justify-self: start; }
+.check-summary .note-line { margin: 2px 0 0; }
+/* pe telefon: eticheta deasupra, titlul pe toată lățimea, fără iconiță */
+@media (max-width: 559px) {
+  .check-card { padding: 14px; }
+  .check-head { flex-wrap: wrap; gap: 6px 10px; }
+  .check-head .icon-badge { display: none; }
+  .check-head .pill { order: -1; }
+  .check-title { flex-basis: 100%; }
+}
 
 /* ---------------------------------------------------------------- filtre + tab-uri */
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
@@ -399,7 +447,8 @@ details.fold > summary h2 { margin: 0; }
 @media (min-width: 1024px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
 .kpi { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius-card); box-shadow: var(--shadow); padding: 16px 18px; min-width: 0; }
 .kpi .label { font-size: .82rem; color: var(--text-muted); font-weight: 500; }
-.kpi .value { font-size: clamp(1.4rem, 1.2vw + 1rem, 1.85rem); font-weight: 700; letter-spacing: -.02em; line-height: 1.2; margin-top: 4px; word-break: break-word; }
+/* word-break normal: o cifră nu se mai rupe la mijloc („RON 95.268,” / „05”); moneda poate trece pe rândul ei (<wbr>) */
+.kpi .value { font-size: clamp(1.4rem, 1.2vw + 1rem, 1.85rem); font-weight: 700; letter-spacing: -.02em; line-height: 1.2; margin-top: 4px; word-break: normal; overflow-wrap: normal; }
 .kpi .value .cur { font-size: .6em; font-weight: 600; color: var(--text-muted); margin-right: 4px; letter-spacing: 0; }
 .kpi .note { font-size: .8rem; color: var(--text-muted); margin-top: 6px; }
 .kpi.hero { background: linear-gradient(135deg, #312E81 0%, #4C1D95 100%); border: 0; color: #fff; box-shadow: 0 18px 40px -18px rgba(76, 29, 149, .55); }
@@ -576,6 +625,8 @@ body.report-open { overflow: hidden; }
 .report-section h2 { margin: 0 0 12px; font-size: 1.15rem; }
 .report-section h3 { margin: 16px 0 8px; font-size: .95rem; }
 .report-section .kpis { margin-bottom: 4px; }
+/* în raport, patru cifre cheie pe un rând de A4: puțin mai mici, ca „225.081,41” să încapă întreg */
+.report-section .kpi .value { font-size: 1.5rem; }
 .report-col h3 { margin-top: 0; }
 .report-foot { margin: 28px 0 0; font-size: .8rem; color: var(--text-muted); }
 

@@ -114,9 +114,11 @@ medie media mediu mediana medii rata procent procentul procentaj procente maxim 
 luna luni lunile lunii lunar lunara anul an anului trimestru trimestrul trimestre semestru semestrul saptamana zi zile perioada perioadei
 fiecare fiecarui fiecarei acest aceasta aceste acesti asta astea respectiv anume exact aproximativ cam doar numai inclusiv
 status statusul statusuri stare moneda monede valuta lei ron eur euro usd dolari
-livrat livrata livrate livrati retur retururi returnat returnata returnate returnari anulat anulata anulate anulati anulari anulare
+livrat livrata livrate livrati retur retururi retururile retururilor returului returnat returnata returnate returnari returnarile returnarilor
+anulat anulata anulate anulati anulari anulare anularile anularilor anularea anulatelor
 pierdut pierduta pierdute pierduti pierderi pierdere curs nelivrat nelivrate asteptare deschise blocat blocata blocati
-numar numarul nr diferenta diferente comparat comparativ comparatie compar comparam versus vs crescut scazut evolutie
+numar numarul nr diferenta diferente comparat comparativ comparatie compar comparam compara comparati comparand versus vs
+crescut scazut crestere cresterea cresteri scadere scaderea scaderi evolutie
 clienti client clientul clientului clientii clientilor produse produs produsul produsului produsele articol articole
 cifra cifre afaceri profit castig castigat fata adica deci ok va rog spune spuneti arata aratati zi-mi
 functie plus afara rest suta inceput inceputul sfarsit sfarsitul fisier fisierul date datele tabel tabelul fel diferite diferiti distincte distincti unei unui unor
@@ -154,8 +156,9 @@ const wordMatches = (t: string, w: string) => t === w || (t.length >= 4 && w.len
 
 /** Ce status cere explicit întrebarea. „retururi” e mai precis decât „pierdut”, deci are prioritate. */
 function statusFromWords(q: string): Plan["filters"][number] | null {
-  const retur = /\b(retur|returnat|returnate|retururi|returnata|returnari)\b/.test(q);
-  const anulat = /\b(anulat|anulate|anulata|anulari|anulare|anulati)\b/.test(q);
+  // orice formă: „retururilor”, „returului”, „anulărilor” (nu „anul” = an)
+  const retur = /\bretur\w*/.test(q);
+  const anulat = /\banul(at|ar)\w*/.test(q);
   if (retur && anulat) return { column: "status", op: "in", value: [...LOST] };
   if (retur) return { column: "status", op: "eq", value: "Retur" };
   if (anulat) return { column: "status", op: "eq", value: "Anulată" };
@@ -385,7 +388,8 @@ export function rulePlan(question: string, schema: ReturnType<typeof schemaFor>)
         const [a, b] = [Math.min(...ms), Math.max(...ms)];
         monthFilter = periodMonths(a, b);
       } else monthFilter = ms.map((m) => { const c = inYear(m); return c[c.length - 1]; });
-      if (ms.length >= 2 && /\b(fata|versus|vs|comparativ|comparat|compar|comparatie|comparam|diferenta)\b/.test(q)) plan.compare = true;
+      // „compară iunie cu iulie” (compara, comparativ, comparație…) = „iunie față de iulie”
+      if (ms.length >= 2 && /\b(fata|versus|vs|diferenta|compar\w*)\b/.test(q)) plan.compare = true;
     } else if (year && has("luna") && !ms.length) {
       const ys = monthsAll.filter((x) => x.startsWith(year));
       if (!ys.length) return refuse(`Nu există comenzi în ${year} în fișier.`);
@@ -853,6 +857,21 @@ export function describePlan(p: Plan, labels: Record<string, string> = {}): stri
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** „Cine a crescut / a scăzut (cel mai mult)” pe UN fișier: ar trebui două perioade pe fiecare client, deci refuz.
+ *  Înainte, cuvântul era ignorat și răspunsul era clasamentul obișnuit: greșit, dar spus sigur (review din 7.12.2026).
+ *  Rămân permise „vânzările din iunie față de iulie” (totalul pe luni, cu diferența) și „cum au crescut
+ *  vânzările pe luni” (seria pe luni), cât timp nu se cere „cine / care / cel mai”. Comparația între două
+ *  fișiere (compare.ts) are regula ei pentru „a scăzut cel mai mult” și nu trece pe aici. */
+export function changeOnOneFile(question: string, schema: ReturnType<typeof schemaFor>): string | null {
+  const q = normQ(question);
+  if (!/\b(crescut|scazut|crestere|cresterea|cresteri|scadere|scaderea|scaderi)\b/.test(q)) return null;
+  const who = /\b(care|cine)\b/.test(q) || /\b(cel|cea|cei|cele) mai\b/.test(q) || /\bce \w+ (a|au) (crescut|scazut)\b/.test(q);
+  const rp = rulePlan(question, schema);
+  if (!who && (rp.compare || rp.groupBy === "luna")) return null;   // o lună față de alta, sau seria pe luni
+  return "Din acest fișier nu pot spune cine a crescut sau a scăzut: pentru asta trebuie două perioade, pe fiecare client sau produs. " +
+    "Ce pot face: „vânzările din iunie față de iulie” arată totalul fiecărei luni și diferența; „Compară cu alt fișier” (sus) pune două perioade alături și răspunde și la „ce client a scăzut cel mai mult”.";
+}
+
 /** Plan de la model (JSON) → validat → executat. Dacă modelul eșuează, reguli. */
 export async function answerQuestion(
   question: string,
@@ -861,6 +880,8 @@ export async function answerQuestion(
   planner?: (system: string, question: string) => Promise<unknown>,
 ): Promise<{ answer?: Answer; plan?: Plan; source: "model" | "reguli"; error?: string }> {
   const schema = schemaFor(analysis, records);
+  const change = changeOnOneFile(question, schema);
+  if (change) return { source: "reguli", error: change };
   // în răspuns folosim numele real al coloanei („Nota”, „Suma”), nu „valoare”; o formulă (Cantitate × Pret) rămâne „valoare”
   const labels: Record<string, string> = {};
   for (const f of schema.fields) if (f.column && !f.column.includes("×")) labels[f.name] = f.column;
