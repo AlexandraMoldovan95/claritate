@@ -590,6 +590,30 @@
         el("button", { type: "button", class: "card-hide", title: "Ascunde cardul (doar la tine)", "aria-label": `Ascunde cardul ${title}`, html: ICON.eyeOff, onclick: () => setCardHidden(id, true) }),
       ]),
       sub ? el("p", { class: "sub", text: sub }) : null, ...[].concat(body)]);
+
+  // Tipul graficului pe fiecare card: bare, linie (doar la luni) sau tabel. Se ține minte pe dispozitiv,
+  // pe card ("claritate-charts"). Cu „Tabel”, tabelul se vede direct; altfel stă sub grafic, ca până acum.
+  const CHART_LABEL = { bars: "Bare", line: "Linie", table: "Tabel" };
+  const chartPrefs = () => prefs.get("claritate-charts", {});
+  const chartType = (id, types) => { const t = chartPrefs()[id]; return types.includes(t) ? t : types[0]; };
+  function setChartType(id, type) {
+    prefs.set("claritate-charts", { ...chartPrefs(), [id]: type });
+    renderPanel();
+    document.querySelector(`[data-card="${id}"] .chart-switch [aria-pressed="true"]`)?.focus();
+  }
+  /** Un card de grafic cu alegerea tipului. draw(tip) desenează graficul; table = { cols, rows, num };
+   *  after = note care rămân la orice tip (lună incompletă etc.). */
+  function chartCard(id, title, sub, types, draw, table, after = []) {
+    if (hiddenCards().includes(id)) return document.createDocumentFragment();
+    const t = chartType(id, types);
+    const sw = el("div", { class: "chart-switch", role: "group", "aria-label": `Cum arăți „${title}”` }, types.map((x) => el("button", {
+      type: "button", class: "btn-chip", "aria-pressed": String(x === t), onclick: () => setChartType(id, x),
+    }, CHART_LABEL[x])));
+    const body = t === "table"
+      ? [tableView(table.cols, table.rows, table.num), ...after]
+      : [...[].concat(draw(t)), ...after, withTable(table.cols, table.rows, table.num)];
+    return card(id, title, sub, [sw, ...body]);
+  }
   const alertInline = (box, msg) => box.prepend(el("div", { class: "warn-box" }, [el("span", { html: ICON.warn, "aria-hidden": "true" }), el("span", { text: msg })]));
 
   function tableView(cols, rows, numCols = []) {
@@ -765,8 +789,9 @@
     const grid = el("div", { class: "grid-2" });
     if (s.statusCounts.length) {
       const parts = orderStatuses(s.statusCounts).map((x) => ({ label: x.status, value: x.count, color: statusColor(x.status) }));
-      grid.append(card("summary.status", "Comenzi pe status", "Număr de comenzi, toate monedele.", [...stackBar(parts, (v) => `${nf0.format(v)} com.`),
-        withTable(["Status", "Comenzi"], parts.map((p) => [p.label, nf0.format(p.value)]), [1])]));
+      grid.append(chartCard("summary.status", "Comenzi pe status", "Număr de comenzi, toate monedele.", ["bars", "table"],
+        () => stackBar(parts, (v) => `${nf0.format(v)} com.`),
+        { cols: ["Status", "Comenzi"], rows: parts.map((p) => [p.label, nf0.format(p.value)]), num: [1] }));
     } else {
       grid.append(card("summary.status", "Comenzi pe status", null, emptyState("Fișierul nu are o coloană de status, așa că toate comenzile sunt tratate la fel.")));
     }
@@ -816,14 +841,17 @@
     if (x.monthly) {
       const vals = x.monthly.series[cur] || [];
       const pts = x.monthly.months.map((m, i) => ({ label: monthShort(m), full: monthLong(m), value: vals[i] || 0 }));
-      grid.append(card("delivered.monthly", "Evoluție pe luni", `${L} pe lună, ${curLabel(cur)}.`, [line(pts, cur, { aria: `${L} pe luni în ${curLabel(cur)}`, fmt: fmtWhat(w, cur) }),
-        withTable(["Luna", `${L} (${curLabel(cur)})`], pts.map((p) => [p.full, cellWhat(w)(p.value)]), [1])]));
+      const o = { aria: `${L} pe luni în ${curLabel(cur)}`, fmt: fmtWhat(w, cur) };
+      grid.append(chartCard("delivered.monthly", "Evoluție pe luni", `${L} pe lună, ${curLabel(cur)}.`, ["line", "bars", "table"],
+        (t) => t === "line" ? line(pts, cur, o) : columns(pts, cur, o),
+        { cols: ["Luna", `${L} (${curLabel(cur)})`], rows: pts.map((p) => [p.full, cellWhat(w)(p.value)]), num: [1] }));
     }
     if (x.topProducts) {
       const items = x.topProducts[cur] || [];
       const col = state.analysis.meta.productColumn;
-      grid.append(card("delivered.topProducts", topTitle(col), `După ${L.toLowerCase()}, ${curLabel(cur)}.${orderNote()}`, [hbars(items, cur, { share: true, fmt: fmtWhat(w, cur) }),
-        withTable([col, L, "Pondere", ...(w === "count" ? [] : ["Comenzi"])], items.map((i) => [i.name, cellWhat(w)(i.value), pf.format(i.share), ...(w === "count" ? [] : [i.count])]), [1, 2, 3])]));
+      grid.append(chartCard("delivered.topProducts", topTitle(col), `După ${L.toLowerCase()}, ${curLabel(cur)}.${orderNote()}`, ["bars", "table"],
+        () => hbars(items, cur, { share: true, fmt: fmtWhat(w, cur) }),
+        { cols: [col, L, "Pondere", ...(w === "count" ? [] : ["Comenzi"])], rows: items.map((i) => [i.name, cellWhat(w)(i.value), pf.format(i.share), ...(w === "count" ? [] : [i.count])]), num: [1, 2, 3] }));
     }
     panel.append(grid);
   }
@@ -842,17 +870,16 @@
     k.append(kpi("Rata de pierdere", pf.format((x.counts.retur + x.counts.anulata) / (x.counts.total || 1)), null, "din numărul total de comenzi"));
     panel.append(k);
     const grid = el("div", { class: "grid-2" });
-    grid.append(card("lost.split", "Retur vs. anulare", `Împărțirea venitului pierdut, ${curLabel(cur)}.`, stackBar([
-      { label: "Retur", value: row.retur, color: "var(--st-retur)" },
-      { label: "Anulată", value: row.anulata, color: "var(--st-anulata)" },
-    ], (v) => money(v, cur))));
+    const split = [{ label: "Retur", value: row.retur, color: "var(--st-retur)" }, { label: "Anulată", value: row.anulata, color: "var(--st-anulata)" }];
+    grid.append(chartCard("lost.split", "Retur vs. anulare", `Împărțirea venitului pierdut, ${curLabel(cur)}.`, ["bars", "table"],
+      () => stackBar(split, (v) => money(v, cur)),
+      { cols: ["Tip", `Valoare (${curLabel(cur)})`, "Pondere"], rows: split.map((x) => [x.label, nf2.format(x.value), pf.format(x.value / ((row.retur + row.anulata) || 1))]), num: [1, 2] }));
     const tc = (x.topCustomers && x.topCustomers[cur]) || [];
     const col = state.analysis.meta.customerColumn || "client";
     const C = cellWhat(w);
-    grid.append(card("lost.topCustomers", `${dashView().order === "asc" ? "Cele mai mici" : "Cele mai mari"} pierderi pe ${col}`, `${LL}, retur + anulată, ${curLabel(cur)}.`, [
-      hbars(tc.map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)", fmt: fmtWhat(w, cur) }),
-      withTable([state.analysis.meta.customerColumn || "Client", LL, "Retur", "Anulată", ...(w === "count" ? [] : ["Comenzi"])], tc.map((t) => [t.name, C(t.value), C(t.retur), C(t.anulata), ...(w === "count" ? [] : [t.count])]), [1, 2, 3, 4]),
-    ]));
+    grid.append(chartCard("lost.topCustomers", `${dashView().order === "asc" ? "Cele mai mici" : "Cele mai mari"} pierderi pe ${col}`, `${LL}, retur + anulată, ${curLabel(cur)}.`, ["bars", "table"],
+      () => hbars(tc.map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)", fmt: fmtWhat(w, cur) }),
+      { cols: [state.analysis.meta.customerColumn || "Client", LL, "Retur", "Anulată", ...(w === "count" ? [] : ["Comenzi"])], rows: tc.map((t) => [t.name, C(t.value), C(t.retur), C(t.anulata), ...(w === "count" ? [] : [t.count])]), num: [1, 2, 3, 4] }));
     panel.append(grid);
   }
 
@@ -894,13 +921,13 @@
     if (x.incompleteMonth && byMonth[x.incompleteMonth]) notes.push(el("p", { class: "note-line" }, [el("span", { class: "pill warn", text: "lună incompletă" }), ` ${monthLong(x.incompleteMonth)}: datele se opresc pe ${dateRo(x.lastDate)}, deci luna nu e comparabilă cu celelalte.`]));
     const zero = row.months.filter((m) => m.zero).map((m) => monthLong(m.month));
     if (zero.length) notes.push(el("p", { class: "note-line" }, [el("span", { class: "pill bad", text: deliveredLike ? "0 livrări" : "0" }), ` ${zero.join(", ")}: ${deliveredLike ? "au existat comenzi, dar niciuna livrată." : "indicatorul e 0 în aceste luni."}`]));
-    panel.append(card("months.chart", `${ML} pe lună (${curLabel(cur)})`, "Verde = cea mai bună lună, roșu = cea mai slabă, gri = restul.", [
-      columns(pts, cur, { aria: `${ML} pe luni în ${curLabel(cur)}; cea mai bună ${row.best.map(monthLong).join(", ")}, cea mai slabă ${row.worst.map(monthLong).join(", ")}`, fmt: F }),
-      ...notes,
-      withTable(["Luna", ML, ...(m0 === "count" ? [] : ["Comenzi"]), "Față de luna anterioară"], row.months.map((m) => [
+    const mo = { aria: `${ML} pe luni în ${curLabel(cur)}; cea mai bună ${row.best.map(monthLong).join(", ")}, cea mai slabă ${row.worst.map(monthLong).join(", ")}`, fmt: F };
+    const mt = chartType("months.chart", ["bars", "line", "table"]);
+    panel.append(chartCard("months.chart", `${ML} pe lună (${curLabel(cur)})`, mt === "bars" ? "Verde = cea mai bună lună, roșu = cea mai slabă, gri = restul." : `Cea mai bună: ${row.best.map(monthLong).join(", ")}; cea mai slabă: ${row.worst.map(monthLong).join(", ")}.`, ["bars", "line", "table"],
+      (t) => t === "line" ? line(pts, cur, mo) : columns(pts, cur, mo),
+      { cols: ["Luna", ML, ...(m0 === "count" ? [] : ["Comenzi"]), "Față de luna anterioară"], rows: row.months.map((m) => [
         monthLong(m.month) + (m.incomplete ? " (incompletă)" : ""), C(m.amount), ...(m0 === "count" ? [] : [m.orders]), m.change === null ? "—" : `${m.change >= 0 ? "+" : ""}${pf.format(m.change)}`,
-      ]), m0 === "count" ? [1, 2] : [1, 2, 3]),
-    ]));
+      ]), num: m0 === "count" ? [1, 2] : [1, 2, 3] }, notes));
   }
 
   function pTop(panel, d, cur) {
@@ -914,10 +941,9 @@
         el("span", { text: `Atenție: ${x.conflicts.map((c) => `ID-ul ${c.id}`).join(", ")} apare de mai multe ori cu conținut diferit. Rândurile au fost păstrate, deci ${[...conflictNames].join(", ")} ${conflictNames.size === 1 ? "poate avea" : "pot avea"} valori umflate. Sunt marcate cu ⚠.` })]));
     }
     const grid = el("div", { class: "grid-2" });
-    const mk = (id, title, items) => card(id, topTitle(title), null, [
-      hbars(items.map((i) => ({ ...i, flag: conflictNames.has(i.name) ? "conține un ID duplicat cu conținut diferit" : null })), cur, { share: true, fmt: fmtWhat(w, cur) }),
-      withTable([title, MEASURE_LABEL[m0], "Pondere", ...(w === "count" ? [] : ["Comenzi"])], items.map((i) => [i.name, cellWhat(w)(i.value), pf.format(i.share), ...(w === "count" ? [] : [i.count])]), [1, 2, 3]),
-    ]);
+    const mk = (id, title, items) => chartCard(id, topTitle(title), null, ["bars", "table"],
+      () => hbars(items.map((i) => ({ ...i, flag: conflictNames.has(i.name) ? "conține un ID duplicat cu conținut diferit" : null })), cur, { share: true, fmt: fmtWhat(w, cur) }),
+      { cols: [title, MEASURE_LABEL[m0], "Pondere", ...(w === "count" ? [] : ["Comenzi"])], rows: items.map((i) => [i.name, cellWhat(w)(i.value), pf.format(i.share), ...(w === "count" ? [] : [i.count])]), num: [1, 2, 3] });
     if (x.customers) grid.append(mk("top.customers", x.customerColumn, x.customers[cur] || []));
     if (x.products) grid.append(mk("top.products", x.productColumn, x.products[cur] || []));
     panel.append(grid);
@@ -937,14 +963,13 @@
     panel.append(k);
     const statuses = orderStatuses(x.statuses);
     const grid = el("div", { class: "grid-2" });
-    grid.append(card("health.count", "Comenzi pe status", "Număr de comenzi.", [
-      ...stackBar(statuses.map((s) => ({ label: s.status, value: s.count, color: statusColor(s.status) })), (v) => `${nf0.format(v)} com.`),
-    ]));
+    grid.append(chartCard("health.count", "Comenzi pe status", "Număr de comenzi.", ["bars", "table"],
+      () => stackBar(statuses.map((s) => ({ label: s.status, value: s.count, color: statusColor(s.status) })), (v) => `${nf0.format(v)} com.`),
+      { cols: ["Status", "Comenzi", "Pondere"], rows: statuses.map((s) => [s.status, nf0.format(s.count), pf.format(s.share)]), num: [1, 2] }));
     const sub = { value: "Unde se află banii.", count: "Comenzile în această monedă.", qty: "Câtă cantitate e în fiecare status." }[w];
-    grid.append(card("health.value", `${HL} pe status (${curLabel(cur)})`, sub, [
-      ...stackBar(statuses.map((s) => ({ label: s.status, value: s.values[cur] || 0, color: statusColor(s.status) })), fmtWhat(w, cur)),
-      withTable(["Status", "Comenzi", "Pondere", `${HL} (${curLabel(cur)})`], statuses.map((s) => [s.status, s.count, pf.format(s.share), cellWhat(w)(s.values[cur] || 0)]), [1, 2, 3]),
-    ]));
+    grid.append(chartCard("health.value", `${HL} pe status (${curLabel(cur)})`, sub, ["bars", "table"],
+      () => stackBar(statuses.map((s) => ({ label: s.status, value: s.values[cur] || 0, color: statusColor(s.status) })), fmtWhat(w, cur)),
+      { cols: ["Status", "Comenzi", "Pondere", `${HL} (${curLabel(cur)})`], rows: statuses.map((s) => [s.status, s.count, pf.format(s.share), cellWhat(w)(s.values[cur] || 0)]), num: [1, 2, 3] }));
     panel.append(grid);
   }
 

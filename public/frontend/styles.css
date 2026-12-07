@@ -331,10 +331,13 @@ details.fold > summary h2 { margin: 0; }
 .check-list label { cursor: pointer; }
 .hidden-cards li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; border-top: 1px solid var(--border-soft); font-size: .9rem; }
 .btn-chip {
-  min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border-control);
+  min-height: 44px; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--border-control);
   background: var(--surface); color: var(--text-2); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
 .btn-chip:hover { background: var(--surface-2); }
+/* tipul graficului (bare / linie / tabel), în colțul cardului */
+.chart-switch { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: -6px 0 12px; }
+.chart-switch .btn-chip { font-size: .78rem; padding: 4px 12px; }
 .btn-chip[aria-pressed="true"] { background: var(--primary-50); border-color: var(--primary); color: var(--primary-700); }
 .note-line.small { font-size: .78rem; }
 .hidden-note { margin: -6px 0 14px; }
