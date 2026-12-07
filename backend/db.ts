@@ -18,24 +18,21 @@ export async function sqliteStore(sqlite: SqliteLike): Promise<Store> {
       filename TEXT NOT NULL,
       raw TEXT NOT NULL,
       overrides TEXT NOT NULL DEFAULT '{}',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      edit_key TEXT
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`,
   });
-  // tabelele create înainte de cheia de editare (7.12.2026) primesc coloana; dacă există deja, eroarea se ignoră
-  try { await sqlite.execute({ sql: `ALTER TABLE ${TABLE} ADD COLUMN edit_key TEXT` }); } catch { /* există */ }
 
   const cell = (row: unknown, i: number, name: string) =>
     Array.isArray(row) ? row[i] : (row as Record<string, unknown>)[name];
 
   return {
-    async save(filename, raw, editKey) {
+    async save(filename, raw) {
       const id = newId();
-      await sqlite.execute({ sql: `INSERT INTO ${TABLE} (id, filename, raw, edit_key) VALUES (?, ?, ?, ?)`, args: [id, filename, raw, editKey] });
+      await sqlite.execute({ sql: `INSERT INTO ${TABLE} (id, filename, raw) VALUES (?, ?, ?)`, args: [id, filename, raw] });
       return id;
     },
     async get(id) {
-      const res = await sqlite.execute({ sql: `SELECT id, filename, raw, overrides, edit_key FROM ${TABLE} WHERE id = ?`, args: [id] });
+      const res = await sqlite.execute({ sql: `SELECT id, filename, raw, overrides FROM ${TABLE} WHERE id = ?`, args: [id] });
       const row = res.rows[0];
       if (!row) return null;
       let overrides: Record<string, Role> = {};
@@ -45,11 +42,7 @@ export async function sqliteStore(sqlite: SqliteLike): Promise<Store> {
         filename: String(cell(row, 1, "filename")),
         raw: String(cell(row, 2, "raw")),
         overrides,
-        editKey: (cell(row, 4, "edit_key") as string | null) ?? undefined,
       } satisfies StoredUpload;
-    },
-    async setOverrides(id, overrides) {
-      await sqlite.execute({ sql: `UPDATE ${TABLE} SET overrides = ? WHERE id = ?`, args: [JSON.stringify(overrides), id] });
     },
   };
 }
@@ -68,19 +61,14 @@ interface KvLike {
 export function vercelKvStore(kv: KvLike): Store {
   const key = (id: string) => `csv_uploads_v1:${id}`;
   return {
-    async save(filename, raw, editKey) {
+    async save(filename, raw) {
       const id = newId();
-      const upload: StoredUpload = { id, filename, raw, overrides: {}, editKey };
+      const upload: StoredUpload = { id, filename, raw, overrides: {} };
       await kv.set(key(id), upload, { ex: TTL_SECONDS });
       return id;
     },
     async get(id) {
       return await kv.get<StoredUpload>(key(id));
-    },
-    async setOverrides(id, overrides) {
-      const existing = await kv.get<StoredUpload>(key(id));
-      if (!existing) return;
-      await kv.set(key(id), { ...existing, overrides }, { ex: TTL_SECONDS });
     },
   };
 }
@@ -88,9 +76,8 @@ export function vercelKvStore(kv: KvLike): Store {
 export function memoryStore(): Store {
   const m = new Map<string, StoredUpload>();
   return {
-    save(filename, raw, editKey) { const id = newId(); m.set(id, { id, filename, raw, overrides: {}, editKey }); return Promise.resolve(id); },
+    save(filename, raw) { const id = newId(); m.set(id, { id, filename, raw, overrides: {} }); return Promise.resolve(id); },
     get(id) { return Promise.resolve(m.get(id) ?? null); },
-    setOverrides(id, overrides) { const u = m.get(id); if (u) u.overrides = overrides; return Promise.resolve(); },
   };
 }
 

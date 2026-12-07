@@ -11,16 +11,16 @@ import { buildPivot, defaultPivotSpec, MEASURES, pivotCsv, pivotDimensions, type
 import { buildDashboards } from "./core/aggregate.js";
 import { answerCompare, compare, type Side } from "./core/compare.js";
 import { csvField } from "./core/csv.js";
-import { editKeyMatches, newEditKey } from "./edit-key.js";
+import { analyzeView, DEFAULT_VIEW, parseView, type ViewOptions } from "./core/view.js";
 import { OG_IMAGE } from "./og_image.js";
 
-// editKey: lipsește la upload-urile de dinainte de 7.12.2026 (rolurile lor nu se mai pot schimba)
-export interface StoredUpload { id: string; filename: string; raw: string; overrides: Record<string, Role>; editKey?: string }
+// overrides: rolurile salvate la upload-urile de dinainte de 7.12.2026, când se puteau schimba pe server.
+// Acum nu se mai scriu: fiecare își corectează rolurile în browserul lui (vezi core/view.ts).
+export interface StoredUpload { id: string; filename: string; raw: string; overrides: Record<string, Role> }
 
 export interface Store {
-  save(filename: string, raw: string, editKey: string): Promise<string>;
+  save(filename: string, raw: string): Promise<string>;
   get(id: string): Promise<StoredUpload | null>;
-  setOverrides(id: string, overrides: Record<string, Role>): Promise<void>;
 }
 
 /** Câte comenzi din spatele unui răspuns trimitem în pagină (restul: descărcare CSV). */
@@ -130,16 +130,25 @@ export function createApp(deps: Deps) {
       }
     }
     const { analysis } = analyze(text, filename);        // aruncă AnalysisError pe fișiere proaste
-    // Cheia de editare pleacă doar în acest răspuns, la cine a urcat fișierul; /api/view nu o trimite.
-    const editKey = newEditKey();
-    const id = await deps.store.save(filename, text, editKey);
-    return c.json({ id, analysis, editKey });
+    const id = await deps.store.save(filename, text);
+    return c.json({ id, analysis });
   });
 
   const load = async (id: string) => {
     if (!ID_RE.test(id)) return null;
     return await deps.store.get(id);
   };
+
+  // Opțiunile de afișare ale omului (roluri corectate…) vin în corpul unei cereri POST, ca valorile
+  // din fișierul lui (nume de clienți etc.) să nu ajungă în adresele salvate în logurile serverului.
+  // GET merge în continuare, cu dashboard-ul neschimbat.
+  const bodyOf = async (c: { req: { method: string; json: () => Promise<unknown> } }): Promise<Record<string, unknown>> =>
+    c.req.method === "POST" ? (await c.req.json().catch(() => ({})) as Record<string, unknown>) ?? {} : {};
+  const viewOf = async (c: Parameters<typeof bodyOf>[0]): Promise<ViewOptions> => {
+    const body = await bodyOf(c);
+    return body.view === undefined ? DEFAULT_VIEW : parseView(body.view);
+  };
+  const analyzeFor = (up: StoredUpload, view: ViewOptions) => analyzeView(up.raw, up.filename, up.overrides, view);
 
   // Notă: rutele erau "/api/d/:id" (apoi "/api/view/:id", "/api/view/:id/roles",
   // "/api/view/:id/ask") dar pe Vercel orice rută din /api/... cu 2+ segmente
@@ -148,20 +157,20 @@ export function createApp(deps: Deps) {
   // vercel.json (cauza exactă a rămas neclară după o investigație extinsă).
   // Rutele cu UN singur segment sub /api/... au mers tot timpul fără probleme,
   // deci am rescris id-ul ca query param în loc de segment de path, ca să evităm
-  // complet problema: "/api/view?id=...", "/api/set-roles?id=...", "/api/ask?id=...".
-  app.get("/api/view", async (c) => {
+  // complet problema: "/api/view?id=...", "/api/ask?id=...".
+  app.on(["GET", "POST"], "/api/view", async (c) => {
     const up = await load(c.req.query("id") ?? "");
     if (!up) return c.json({ error: "Nu am găsit acest dashboard. Poate linkul e greșit." }, 404);
-    const { analysis } = analyze(up.raw, up.filename, up.overrides);
+    const { analysis } = analyzeFor(up, await viewOf(c));
     return c.json({ id: up.id, analysis });
   });
 
   // Tabel pivot. Fără parametri → pivotul implicit (Client × Lună, valoare livrată).
   // ?format=csv → același pivot ca fișier CSV.
-  app.get("/api/pivot", async (c) => {
+  app.on(["GET", "POST"], "/api/pivot", async (c) => {
     const up = await load(c.req.query("id") ?? "");
     if (!up) return c.json({ error: "Nu am găsit acest dashboard." }, 404);
-    const { analysis, records } = analyze(up.raw, up.filename, up.overrides);
+    const { analysis, records } = analyzeFor(up, await viewOf(c));
     const def = defaultPivotSpec(analysis);
     const q = (k: string) => c.req.query(k);
     const month = q("month") || undefined;
@@ -182,10 +191,10 @@ export function createApp(deps: Deps) {
   });
 
   // Raportul de trimis: dashboard-urile pe tot fișierul sau pe o singură lună (?month=AAAA-LL).
-  app.get("/api/report", async (c) => {
+  app.on(["GET", "POST"], "/api/report", async (c) => {
     const up = await load(c.req.query("id") ?? "");
     if (!up) return c.json({ error: "Nu am găsit acest dashboard." }, 404);
-    const { analysis, records } = analyze(up.raw, up.filename, up.overrides);
+    const { analysis, records } = analyzeFor(up, await viewOf(c));
     const month = c.req.query("month") || null;
     const months = [...new Set(records.map((r) => r.month).filter(Boolean) as string[])].sort();
     if (month && !months.includes(month)) return c.json({ error: "Nu există comenzi în luna aleasă." }, 400);
@@ -200,22 +209,25 @@ export function createApp(deps: Deps) {
   });
 
   // Comparație între două fișiere (două perioade sau două sedii): /api/compare?a=ID&b=ID
-  const loadSide = async (id: string): Promise<Side | null> => {
+  // Rolurile corectate de om pentru fiecare fișier vin în corp: { views: { <id>: { roles } } }.
+  const loadSide = async (id: string, views: unknown): Promise<Side | null> => {
     const up = await load(id);
     if (!up) return null;
-    const { analysis, records } = analyze(up.raw, up.filename, up.overrides);
+    const raw = views && typeof views === "object" ? (views as Record<string, unknown>)[id] : undefined;
+    const { analysis, records } = analyzeFor(up, raw === undefined ? DEFAULT_VIEW : parseView(raw));
     return { id: up.id, filename: up.filename, analysis, records };
   };
-  app.get("/api/compare", async (c) => {
-    const [a, b] = await Promise.all([loadSide(c.req.query("a") ?? ""), loadSide(c.req.query("b") ?? "")]);
+  app.on(["GET", "POST"], "/api/compare", async (c) => {
+    const { views } = await bodyOf(c);
+    const [a, b] = await Promise.all([loadSide(c.req.query("a") ?? "", views), loadSide(c.req.query("b") ?? "", views)]);
     if (!a || !b) return c.json({ error: "Nu am găsit unul dintre cele două fișiere." }, 404);
     if (a.id === b.id) return c.json({ error: "Alege un fișier diferit pentru comparație." }, 400);
     return c.json({ a: a.id, b: b.id, compare: compare(a, b, c.req.query("currency") ?? undefined) });
   });
   app.post("/api/compare-ask", async (c) => {
-    const [a, b] = await Promise.all([loadSide(c.req.query("a") ?? ""), loadSide(c.req.query("b") ?? "")]);
+    const body = await bodyOf(c) as { question?: string; views?: unknown };
+    const [a, b] = await Promise.all([loadSide(c.req.query("a") ?? "", body.views), loadSide(c.req.query("b") ?? "", body.views)]);
     if (!a || !b) return c.json({ error: "Nu am găsit unul dintre cele două fișiere." }, 404);
-    const body = await c.req.json().catch(() => ({})) as { question?: string };
     const question = String(body.question ?? "").trim().slice(0, 300);
     if (question.length < 3) return c.json({ error: "Scrie o întrebare." }, 400);
     const res = answerCompare(question, a, b);
@@ -231,30 +243,16 @@ export function createApp(deps: Deps) {
     return c.json(res);
   });
 
-  app.post("/api/set-roles", async (c) => {
-    const up = await load(c.req.query("id") ?? "");
-    if (!up) return c.json({ error: "Nu am găsit acest dashboard." }, 404);
-    // Linkul e pentru văzut: rolurile le schimbă doar browserul care a urcat fișierul (are cheia).
-    if (!editKeyMatches(up.editKey, c.req.header("x-edit-key"))) {
-      return c.json({ error: "Rolurile coloanelor le poate schimba doar cine a urcat fișierul, din browserul în care l-a urcat." }, 403);
-    }
-    const body = await c.req.json().catch(() => ({})) as { overrides?: Record<string, string> };
-    const overrides: Record<string, Role> = {};
-    for (const [k, v] of Object.entries(body.overrides ?? {})) {
-      if (/^\d{1,3}$/.test(k) && v in ROLE_LABELS) overrides[k] = v as Role;
-    }
-    await deps.store.setOverrides(up.id, overrides);
-    const { analysis } = analyze(up.raw, up.filename, overrides);
-    return c.json({ id: up.id, analysis });
-  });
+  // (Până pe 7.12.2026 exista POST /api/set-roles, care salva rolurile pe server pentru toți cei cu
+  //  linkul. Acum fiecare își corectează rolurile doar pentru el: vin în „view”, la fiecare cerere.)
 
   app.post("/api/ask", async (c) => {
     const up = await load(c.req.query("id") ?? "");
     if (!up) return c.json({ error: "Nu am găsit acest dashboard." }, 404);
-    const body = await c.req.json().catch(() => ({})) as { question?: string };
+    const body = await bodyOf(c) as { question?: string };
     const question = String(body.question ?? "").trim().slice(0, 300);
     if (question.length < 3) return c.json({ error: "Scrie o întrebare." }, 400);
-    const { analysis, records } = analyze(up.raw, up.filename, up.overrides);
+    const { analysis, records } = analyzeFor(up, await viewOf(c));
     // Păstrăm planul brut al modelului ca să vedem în loguri când plasa de siguranță (guardPlan) l-a corectat.
     let modelRaw: unknown;
     const planner: Planner | undefined = deps.planner && (async (s, q) => (modelRaw = await deps.planner!(s, q)));

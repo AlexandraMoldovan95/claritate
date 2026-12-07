@@ -1,0 +1,57 @@
+// Test manual (decizia din 7.12.2026): după upload, pe server nu se mai schimbă nimic. Fiecare om își
+// trimite alegerile (roluri corectate, coloane ascunse…) odată cu cererea; serverul calculează pe ele și
+// nu le salvează. Rutele HTTP reale, stocare în memorie.
+// Rulare:  npx tsx scripts/validate-view.ts
+import { readFileSync } from "node:fs";
+import { createApp } from "../backend/app.ts";
+import { memoryStore } from "../backend/db.ts";
+
+function assert(cond: unknown, msg: string): void {
+  if (!cond) throw new Error("FAIL: " + msg);
+  console.log("OK:", msg);
+}
+
+const app = createApp({ store: memoryStore(), readStatic: async () => null });
+const csv = readFileSync(new URL("../public/examples/vanzari_2026.csv", import.meta.url), "utf8");
+const json = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+type A = { analysis: { meta: { customerColumn: string; productColumn: string }; columns: { index: number; name: string; role: string; roleShown: string; hidden: boolean; detectedBy: string }[]; dashboards: { top: { customers: Record<string, { name: string }[]> } } } };
+
+const up = await (await app.request("/api/upload", json({ filename: "v.csv", text: csv }))).json() as { id: string } & A;
+const id = up.id;
+const client = up.analysis.columns.find((c) => c.name === up.analysis.meta.customerColumn)!;
+const status = up.analysis.columns.find((c) => c.role === "status")!;
+assert(!("editKey" in up), "upload-ul nu mai întoarce nicio cheie");
+
+// 1. rolurile corectate de om: doar pentru calculul lui
+const mine = await (await app.request(`/api/view?id=${id}`, json({ view: { roles: { [client.index]: "text" } } }))).json() as A;
+assert(mine.analysis.meta.customerColumn !== client.name, `cu rolul corectat, „${client.name}” nu mai e coloana de client`);
+assert(mine.analysis.columns.find((c) => c.index === client.index)!.detectedBy === "manual", "coloana corectată apare „aleasă de tine”");
+const others = await (await app.request(`/api/view?id=${id}`)).json() as A;
+assert(others.analysis.meta.customerColumn === client.name, "altcineva (GET, fără alegeri) vede rolurile detectate");
+assert((await app.request(`/api/set-roles?id=${id}`, json({ overrides: { [client.index]: "ignore" } }))).status === 404, "ruta care salva rolurile pe server nu mai există (404)");
+const after = await (await app.request(`/api/view?id=${id}`)).json() as A;
+assert(after.analysis.meta.customerColumn === client.name, "și nimic nu s-a salvat pe server");
+
+// 2. coloane ascunse: o categorie dispare din calcule; o coloană de calcul rămâne în calcule
+const hid = await (await app.request(`/api/view?id=${id}`, json({ view: { hide: [client.index, status.index] } }))).json() as A;
+const hc = hid.analysis.columns.find((c) => c.index === client.index)!, hs = hid.analysis.columns.find((c) => c.index === status.index)!;
+assert(hc.hidden && hc.role === "ignore" && hc.roleShown === "category", "categoria ascunsă e ignorată în calcul, dar în listă rămâne „categorie”");
+assert(hid.analysis.meta.customerColumn !== client.name, "și nu mai apare în topul de clienți");
+assert(hs.hidden && hs.role === "status", "statusul ascuns rămâne status în calcule (doar ascuns din tabele)");
+
+// 3. pivotul, raportul și întrebările folosesc aceleași alegeri
+const piv = await app.request(`/api/pivot?id=${id}&rows=${encodeURIComponent(client.name)}`, json({ view: { hide: [client.index] } }));
+assert(piv.status === 400, "pivotul nu poate pune pe rânduri o coloană ascunsă (pagina revine la pivotul implicit)");
+const pivOk = await app.request(`/api/pivot?id=${id}`, json({ view: { hide: [client.index] } }));
+assert(pivOk.status === 200, "pivotul implicit merge cu coloana ascunsă");
+const rep = await app.request(`/api/report?id=${id}`, json({ view: { roles: { [client.index]: "text" } } }));
+assert(rep.status === 200 && ((await rep.json()) as { meta: { customerColumn: string } }).meta.customerColumn !== client.name, "raportul folosește rolurile omului");
+const ask = await app.request(`/api/ask?id=${id}`, json({ question: "Care este venitul livrat total?", view: { roles: {} } }));
+assert(ask.status === 200, "întrebările merg cu alegerile omului în corp");
+
+// 4. ce nu e valid se ignoră, nu strică nimic
+const junk = await app.request(`/api/view?id=${id}`, json({ view: { roles: { "x": "date", [client.index]: "admin" }, hide: ["1", -3, 99999] } }));
+const j = await junk.json() as A;
+assert(junk.status === 200 && j.analysis.meta.customerColumn === client.name && j.analysis.columns.every((c) => !c.hidden), "alegeri invalide: ignorate, dashboard-ul neschimbat");
+
+console.log("\nToate verificările au trecut.");

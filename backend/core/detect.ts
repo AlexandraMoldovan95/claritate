@@ -32,6 +32,9 @@ export interface Column {
   distinct: number;
   filled: number;
   samples: string[];
+  /** doar în analiza personalizată (core/view.ts): ascunsă de om, și rolul pe care îl vede în listă */
+  hidden?: boolean;
+  roleShown?: Role;
 }
 
 export interface HeaderInfo {

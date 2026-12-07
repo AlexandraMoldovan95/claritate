@@ -66,6 +66,7 @@
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>',
     file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>',
     up: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>',
+    eyeOff: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.7 9.7 0 0 1 12 5c5 0 9 4.5 10 7a12.8 12.8 0 0 1-3.2 4.2M6.2 6.3C4.3 7.6 2.8 9.6 2 12c1 2.5 5 7 10 7 1.6 0 3.1-.4 4.4-1.1"/></svg>',
     down: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10M17 9v8H9"/></svg>',
   };
   const iconBadge = (name) => el("span", { class: "icon-badge", "aria-hidden": "true", html: ICON[name] });
@@ -108,21 +109,41 @@
     let data = null;
     try { data = await res.json(); } catch { /* răspuns ne-JSON */ }
     if (!res.ok) throw new Error((data && data.error) || `Eroare ${res.status}. Încearcă din nou.`);
-    if (data && data.id && data.editKey) rememberEditKey(data.id, data.editKey);   // doar răspunsul la upload o are
     return data;
   }
+  // Alegerile omului pleacă în corpul cererii, nu în adresă (adresele ajung în logurile serverului).
+  const postJson = (url, body) => api(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-  // Cheia de editare: o primește doar browserul care a urcat fișierul. Linkul /d/… e pentru văzut;
-  // fără cheie, rolurile coloanelor nu se pot schimba (serverul răspunde 403).
-  const EDIT_KEY_PREFIX = "claritate-edit:";
-  const memoryKeys = {};   // rezervă, când browserul nu permite stocarea
-  function rememberEditKey(id, key) {
-    try { localStorage.setItem(EDIT_KEY_PREFIX + id, key); } catch { /* fără stocare: rolurile se pot schimba doar până la reîncărcare */ }
-    memoryKeys[id] = key;
-  }
-  function editKeyFor(id) {
-    try { return localStorage.getItem(EDIT_KEY_PREFIX + id) || memoryKeys[id] || null; } catch { return memoryKeys[id] || null; }
-  }
+  // ------------------------------------------------------------------ personalizare (doar în acest browser)
+  // Ce corectează sau ascunde cineva rămâne la el, pe dispozitivul lui. Pe server nu se salvează nimic:
+  // alegerile vin cu fiecare cerere, ca serverul să calculeze pe ele. Același link, deschis de altcineva,
+  // arată dashboard-ul neschimbat.
+  const memoryPrefs = {};   // rezervă, când browserul nu permite stocarea
+  const prefs = {
+    get(key, fallback) {
+      try {
+        const v = localStorage.getItem(key);
+        if (v !== null) { const x = JSON.parse(v); if (typeof x === typeof fallback && Array.isArray(x) === Array.isArray(fallback)) return x; }
+      } catch { /* stocare blocată sau valoare stricată: valoarea implicită */ }
+      return key in memoryPrefs ? memoryPrefs[key] : fallback;
+    },
+    set(key, value) {
+      memoryPrefs[key] = value;
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* fără stocare: ține până la reîncărcare */ }
+    },
+    remove(key) {
+      delete memoryPrefs[key];
+      try { localStorage.removeItem(key); } catch { /* */ }
+    },
+  };
+  const rolesKey = (id) => `claritate-roles:${id}`;          // rolurile corectate, pe fiecare fișier
+  const hiddenColsKey = (id) => `claritate-hidden-cols:${id}`; // coloanele ascunse, pe fiecare fișier
+  const myRoles = (id) => prefs.get(rolesKey(id), {});
+  const myHiddenCols = (id) => prefs.get(hiddenColsKey(id), []);
+  const hiddenTabs = () => prefs.get("claritate-hidden-tabs", []);     // pe toate fișierele
+  const hiddenCards = () => prefs.get("claritate-hidden-cards", []);   // pe toate fișierele
+  /** Ce pleacă la server odată cu o cerere, ca să calculeze pe alegerile omului. */
+  const viewFor = (id) => ({ roles: myRoles(id), hide: myHiddenCols(id) });
 
   const statusLine = $("#uploadStatus");
   function setStatus(text, kind) {
@@ -162,11 +183,22 @@
 
   async function loadById(id) {
     setStatus("Deschid dashboard-ul…", "loading");
-    try { show(await api(`/api/view?id=${encodeURIComponent(id)}`), false); }
+    try { show(await postJson(`/api/view?id=${encodeURIComponent(id)}`, { view: viewFor(id) }), false); }
     catch (e) { setStatus(e.message, "error"); history.replaceState(null, "", "/"); }
   }
 
-  function show(data, push) {
+  /** Recalculează dashboard-ul pe alegerile de acum, fără să sară la începutul paginii. */
+  async function refreshView() {
+    const wasOpen = $("#structureCard").open, y = window.scrollY;
+    try {
+      const data = await postJson(`/api/view?id=${encodeURIComponent(state.id)}`, { view: viewFor(state.id) });
+      show(data, false, { stay: true });
+      $("#structureCard").open = wasOpen;
+      window.scrollTo({ top: y, behavior: "instant" });
+    } catch (e) { alertInline($("#structure"), e.message); }
+  }
+
+  function show(data, push, opts = {}) {
     if (state.id !== data.id) state.pivot = null; // pivotul ales ține de fișier
     state.id = data.id;
     state.analysis = data.analysis;
@@ -179,6 +211,7 @@
     $("#app").hidden = false;
     $("#newFileTop").hidden = false;
     renderAll();
+    if (opts.stay) return;
     window.scrollTo({ top: 0 });
     $("#fileTitle").focus?.();
   }
@@ -206,6 +239,7 @@
     renderCurrencies();
     renderTabs();
     renderPanel();
+    renderPersonalize();
     renderSuggestions();
   }
 
@@ -225,36 +259,56 @@
       box.append(el("p", { class: "note-line" }, [`Am sărit peste ${m.preamble.length} ${m.preamble.length === 1 ? "rând" : "rânduri"} de text de deasupra tabelului: `, el("em", { text: m.preamble.slice(0, 2).join(" · ") })]));
     }
     const tbody = el("tbody");
-    const canEdit = !!editKeyFor(state.id);
+    const hiddenCols = new Set(myHiddenCols(state.id));
     for (const c of a.columns) {
-      const sel = el("select", { "aria-label": `Rolul coloanei ${c.name}`, disabled: !canEdit, onchange: (e) => changeRole(c.index, e.target.value) },
-        ROLE_OPTIONS.map(([v, l]) => el("option", { value: v, selected: v === c.role }, l)));
-      tbody.append(el("tr", {}, [
+      const shown = c.roleShown || c.role;   // o categorie ascunsă e ignorată în calcul, dar își păstrează rolul în listă
+      const isHidden = hiddenCols.has(c.index);
+      const sel = el("select", { "aria-label": `Rolul coloanei ${c.name}`, onchange: (e) => changeRole(c.index, e.target.value) },
+        ROLE_OPTIONS.map(([v, l]) => el("option", { value: v, selected: v === shown }, l)));
+      tbody.append(el("tr", { class: isHidden ? "is-hidden" : "" }, [
         el("td", {}, [el("div", { class: "col-name", text: c.name }), el("div", { class: "samples", text: c.samples.slice(0, 3).join(" · ") })]),
         el("td", {}, sel),
         el("td", {}, el("span", { class: "by-tag" + (c.detectedBy === "manual" ? " manual" : ""), text: c.detectedBy === "manual" ? "ales de tine" : `după ${c.detectedBy}` })),
+        el("td", {}, el("button", {
+          type: "button", class: "btn-chip", "aria-pressed": String(isHidden),
+          "aria-label": `${isHidden ? "Arată" : "Ascunde"} coloana ${c.name}`, onclick: () => toggleColumn(c.index),
+        }, isHidden ? "Arată" : "Ascunde")),
       ]));
     }
     box.append(el("table", { class: "roles" }, [
-      el("thead", {}, el("tr", {}, [el("th", { text: "Coloană" }), el("th", { text: "Rol" }), el("th", { text: "Detectat" })])),
+      el("thead", {}, el("tr", {}, [el("th", { text: "Coloană" }), el("th", { text: "Rol" }), el("th", { text: "Detectat" }), el("th", { text: "Afișare" })])),
       tbody,
     ]));
-    box.append(el("p", { class: "note-line", text: canEdit
-      ? "Dacă un rol e greșit, schimbă-l și dashboard-urile se recalculează imediat."
-      : "Rolurile le poate schimba doar cine a urcat fișierul, din browserul în care l-a urcat. Tu vezi dashboard-ul așa cum l-a lăsat." }));
+    box.append(el("p", { class: "note-line", text: "Dacă un rol e greșit, schimbă-l și dashboard-urile se recalculează imediat. Ce corectezi sau ascunzi aici se vede doar la tine, în acest browser: cine deschide linkul vede fișierul cum l-a înțeles aplicația." }));
+    const hiddenUsed = a.columns.filter((c) => hiddenCols.has(c.index) && (c.roleShown || c.role) !== "category" && (c.roleShown || c.role) !== "ignore");
+    if (hiddenUsed.length) {
+      box.append(el("p", { class: "note-line", text: `${hiddenUsed.map((c) => `„${c.name}”`).join(", ")} ${hiddenUsed.length === 1 ? "e folosită" : "sunt folosite"} în calcule (dată, sumă, monedă, status…), deci ${hiddenUsed.length === 1 ? "rămâne" : "rămân"} în calcule; ascunsă înseamnă că nu mai apare în tabelele de comenzi.` }));
+    }
+    if (Object.keys(myRoles(state.id)).length || hiddenCols.size) {
+      box.append(el("button", { type: "button", class: "btn-link", text: "Revino la ce a detectat aplicația", onclick: resetMyColumns }));
+    }
   }
 
-  async function changeRole(index, role) {
-    const overrides = {};
-    for (const c of state.analysis.columns) if (c.detectedBy === "manual") overrides[c.index] = c.role;
-    overrides[index] = role;
-    try {
-      const data = await api(`/api/set-roles?id=${encodeURIComponent(state.id)}`, { method: "POST", headers: { "content-type": "application/json", "x-edit-key": editKeyFor(state.id) || "" }, body: JSON.stringify({ overrides }) });
-      const wasOpen = $("#structureCard").open;
-      show(data, false);
-      $("#structureCard").open = wasOpen;
-    } catch (e) { alertInline($("#structure"), e.message); }
+  function changeRole(index, role) {
+    prefs.set(rolesKey(state.id), { ...myRoles(state.id), [index]: role });
+    refreshView();
   }
+
+  function toggleColumn(index) {
+    const set = new Set(myHiddenCols(state.id));
+    set.has(index) ? set.delete(index) : set.add(index);
+    prefs.set(hiddenColsKey(state.id), [...set]);
+    refreshView();
+  }
+
+  function resetMyColumns() {
+    prefs.remove(rolesKey(state.id));
+    prefs.remove(hiddenColsKey(state.id));
+    refreshView();
+  }
+
+  /** Numele coloanelor pe care omul le-a ascuns: nu apar în tabelele de comenzi. */
+  const hiddenColumnNames = () => new Set((state.analysis?.columns || []).filter((c) => c.hidden).map((c) => c.name));
 
   function renderCleaning() {
     const r = state.analysis.report;
@@ -302,15 +356,24 @@
     }, curLabel(c))));
   }
 
+  /** Taburile pe care omul nu le-a ascuns (măcar unul rămâne mereu). */
+  function visibleTabs() {
+    const h = new Set(hiddenTabs());
+    const list = TABS.filter((t) => !h.has(t.id));
+    return list.length ? list : TABS;
+  }
+
   function renderTabs() {
     const tabs = $("#tabs");
-    tabs.replaceChildren(...TABS.map((t, i) => el("button", {
+    const list = visibleTabs();
+    if (!list.some((t) => t.id === state.tab)) state.tab = list[0].id;
+    tabs.replaceChildren(...list.map((t, i) => el("button", {
       class: "tab", role: "tab", id: `tab-${t.id}`, type: "button",
       "aria-selected": String(t.id === state.tab), "aria-controls": "panel", tabindex: t.id === state.tab ? "0" : "-1",
       onclick: () => selectTab(t.id),
       onkeydown: (e) => {
         if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-        const next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+        const next = list[(i + (e.key === "ArrowRight" ? 1 : list.length - 1)) % list.length];
         selectTab(next.id); $(`#tab-${next.id}`).focus();
       },
     }, [el("span", { class: "num", text: String(i + 1), "aria-hidden": "true" }), t.label])));
@@ -318,12 +381,92 @@
   }
   function selectTab(id) { state.tab = id; renderTabs(); renderPanel(); }
 
+  // Cardurile care se pot ascunde, pe dashboard (id → nume, pentru lista din „Personalizează”).
+  const CARDS = {
+    summary: { "summary.status": "Comenzi pe status", "summary.contents": "Ce conține fișierul" },
+    delivered: { "delivered.monthly": "Evoluție pe luni", "delivered.topProducts": "Top după produs" },
+    lost: { "lost.split": "Retur vs. anulare", "lost.topCustomers": "Cele mai mari pierderi" },
+    months: { "months.chart": "Graficul lunilor" },
+    top: { "top.customers": "Top după client", "top.products": "Top după produs" },
+    health: { "health.count": "Comenzi pe status", "health.value": "Valoare pe status" },
+  };
+  const tabOfCard = (id) => TABS.find((t) => id.startsWith(t.id + "."))?.label ?? "";
+
+  function setCardHidden(id, hidden) {
+    const set = new Set(hiddenCards());
+    hidden ? set.add(id) : set.delete(id);
+    prefs.set("claritate-hidden-cards", [...set]);
+    renderPanel(); renderPersonalize();
+  }
+
+  function setTabHidden(id, hidden) {
+    const set = new Set(hiddenTabs());
+    hidden ? set.add(id) : set.delete(id);
+    if (TABS.every((t) => set.has(t.id))) return;   // măcar un dashboard rămâne
+    prefs.set("claritate-hidden-tabs", [...set]);
+    renderTabs(); renderPanel(); renderPersonalize();
+  }
+
+  function showAllTabsAndCards() {
+    prefs.remove("claritate-hidden-tabs");
+    prefs.remove("claritate-hidden-cards");
+    renderTabs(); renderPanel(); renderPersonalize();
+  }
+
   function renderPanel() {
     hideTip();
     const panel = $("#panel");
     panel.replaceChildren();
     const fn = { summary: pSummary, delivered: pDelivered, lost: pLost, months: pMonths, top: pTop, health: pHealth, pivot: pPivot }[state.tab];
     fn(panel, state.analysis.dashboards, state.currency);
+    // cardurile ascunse din acest dashboard: spus sus, cu buton să le aduci înapoi
+    const mine = Object.keys(CARDS[state.tab] || {}).filter((id) => hiddenCards().includes(id));
+    if (mine.length) {
+      const note = el("p", { class: "note-line hidden-note" }, [
+        `${mine.length === 1 ? "Un card ascuns" : `${mine.length} carduri ascunse`} de tine în acest dashboard. `,
+        el("button", { type: "button", class: "btn-link", text: mine.length === 1 ? "Arată-l" : "Arată-le", onclick: () => {
+          prefs.set("claritate-hidden-cards", hiddenCards().filter((id) => !mine.includes(id)));
+          renderPanel(); renderPersonalize();
+        } }),
+      ]);
+      const headEl = panel.querySelector(".panel-head");
+      headEl ? headEl.after(note) : panel.prepend(note);
+    }
+  }
+
+  /** „Personalizează”: ce dashboard-uri și carduri vede omul. Ține doar în acest browser. */
+  function renderPersonalize() {
+    const box = $("#personalizePanel");
+    if (!box) return;
+    const hT = new Set(hiddenTabs()), hC = new Set(hiddenCards());
+    const shownCount = TABS.filter((t) => !hT.has(t.id)).length;
+    const tabList = el("ul", { class: "check-list" }, TABS.map((t) => {
+      const on = !hT.has(t.id);
+      return el("li", {}, [
+        el("input", { type: "checkbox", id: `pt-${t.id}`, checked: on, disabled: on && shownCount === 1, onchange: (e) => setTabHidden(t.id, !e.target.checked) }),
+        el("label", { for: `pt-${t.id}`, text: t.label }),
+      ]);
+    }));
+    const hiddenList = Object.values(CARDS).flatMap((m) => Object.entries(m)).filter(([id]) => hC.has(id));
+    const nCols = myHiddenCols(state.id).length;
+    box.replaceChildren(...[
+      el("h3", { text: "Dashboard-uri afișate" }),
+      tabList,
+      el("h3", { text: "Carduri ascunse" }),
+      hiddenList.length
+        ? el("ul", { class: "hidden-cards" }, hiddenList.map(([id, name]) => el("li", {}, [
+          el("span", { text: `${tabOfCard(id)} · ${name}` }),
+          el("button", { type: "button", class: "btn-chip", "aria-label": `Arată cardul ${name} din ${tabOfCard(id)}`, onclick: () => setCardHidden(id, false) }, "Arată"),
+        ])))
+        : el("p", { class: "note-line", text: "Niciunul. Fiecare card are în colț un buton „Ascunde”." }),
+      el("h3", { text: "Coloane" }),
+      el("p", { class: "note-line", text: `${nCols === 0 ? "Nicio coloană ascunsă" : nCols === 1 ? "O coloană ascunsă" : `${nCols} coloane ascunse`} în acest fișier. Le ascunzi sau le arăți din „Ce am înțeles din fișier”.` }),
+      hT.size || hC.size ? el("button", { type: "button", class: "btn-link", text: "Arată toate dashboard-urile și cardurile", onclick: showAllTabsAndCards }) : null,
+      el("p", { class: "note-line small", text: "Se ține minte doar în acest browser, pe acest dispozitiv. Cine deschide linkul vede tot." }),
+    ].filter(Boolean));   // replaceChildren(null) ar scrie „null” în pagină
+    const n = hT.size + hC.size + nCols;
+    $("#personalizeCount").textContent = n ? String(n) : "";
+    $("#personalizeCount").hidden = !n;
   }
 
   const head = (title, text) => el("div", { class: "panel-head" }, el("div", {}, [el("h2", { text: title }), text ? el("p", { text }) : null]));
@@ -333,7 +476,15 @@
     el("div", { class: "value" }, [cur ? el("span", { class: "cur", text: cur }) : null, value]),
     note ? el("div", { class: "note" }, note) : null,
   ]);
-  const card = (title, sub, body, cls = "") => el("section", { class: `card chart-card ${cls}` }, [el("h3", { text: title }), sub ? el("p", { class: "sub", text: sub }) : null, ...[].concat(body)]);
+  const plainCard = (title, sub, body, cls = "") => el("section", { class: `card chart-card ${cls}` }, [el("h3", { text: title }), sub ? el("p", { class: "sub", text: sub }) : null, ...[].concat(body)]);
+  // Un card de dashboard, cu butonul „Ascunde” în colț; ascuns de om → nu se desenează deloc.
+  const card = (id, title, sub, body, cls = "") => hiddenCards().includes(id) ? document.createDocumentFragment()
+    : el("section", { class: `card chart-card ${cls}`, "data-card": id }, [
+      el("div", { class: "card-head" }, [
+        el("h3", { text: title }),
+        el("button", { type: "button", class: "card-hide", title: "Ascunde cardul (doar la tine)", "aria-label": `Ascunde cardul ${title}`, html: ICON.eyeOff, onclick: () => setCardHidden(id, true) }),
+      ]),
+      sub ? el("p", { class: "sub", text: sub }) : null, ...[].concat(body)]);
   const alertInline = (box, msg) => box.prepend(el("div", { class: "warn-box" }, [el("span", { html: ICON.warn, "aria-hidden": "true" }), el("span", { text: msg })]));
 
   function tableView(cols, rows, numCols = []) {
@@ -507,12 +658,12 @@
     const grid = el("div", { class: "grid-2" });
     if (s.statusCounts.length) {
       const parts = orderStatuses(s.statusCounts).map((x) => ({ label: x.status, value: x.count, color: statusColor(x.status) }));
-      grid.append(card("Comenzi pe status", "Număr de comenzi, toate monedele.", [...stackBar(parts, (v) => `${nf0.format(v)} com.`),
+      grid.append(card("summary.status", "Comenzi pe status", "Număr de comenzi, toate monedele.", [...stackBar(parts, (v) => `${nf0.format(v)} com.`),
         withTable(["Status", "Comenzi"], parts.map((p) => [p.label, nf0.format(p.value)]), [1])]));
     } else {
-      grid.append(card("Comenzi pe status", null, emptyState("Fișierul nu are o coloană de status, așa că toate comenzile sunt tratate la fel.")));
+      grid.append(card("summary.status", "Comenzi pe status", null, emptyState("Fișierul nu are o coloană de status, așa că toate comenzile sunt tratate la fel.")));
     }
-    grid.append(card("Ce conține fișierul", null, el("ul", { class: "clean-list" }, [
+    grid.append(card("summary.contents", "Ce conține fișierul", null, el("ul", { class: "clean-list" }, [
       s.customers !== null ? el("li", {}, [iconBadge("rows"), el("span", {}, [el("span", { class: "n", text: nf0.format(s.customers) }), ` valori distincte în „${state.analysis.meta.customerColumn}”`])]) : null,
       s.products !== null ? el("li", {}, [iconBadge("rows"), el("span", {}, [el("span", { class: "n", text: nf0.format(s.products) }), ` valori distincte în „${state.analysis.meta.productColumn}”`])]) : null,
       el("li", {}, [iconBadge("num"), el("span", {}, [el("span", { class: "n", text: s.currencies.map((x) => curLabel(x.currency)).join(", ") || "—" }), " — sumele sunt calculate separat pe fiecare monedă"])]),
@@ -543,12 +694,12 @@
     if (x.monthly) {
       const vals = x.monthly.series[cur] || [];
       const pts = x.monthly.months.map((m, i) => ({ label: monthShort(m), full: monthLong(m), value: vals[i] || 0 }));
-      grid.append(card("Evoluție pe luni", `Venit livrat pe lună, ${curLabel(cur)}.`, [line(pts, cur, { aria: `Venit livrat pe luni în ${curLabel(cur)}` }),
+      grid.append(card("delivered.monthly", "Evoluție pe luni", `Venit livrat pe lună, ${curLabel(cur)}.`, [line(pts, cur, { aria: `Venit livrat pe luni în ${curLabel(cur)}` }),
         withTable(["Luna", `Venit livrat (${curLabel(cur)})`], pts.map((p) => [p.full, nf2.format(p.value)]), [1])]));
     }
     if (x.topProducts) {
       const items = x.topProducts[cur] || [];
-      grid.append(card(`Top după „${state.analysis.meta.productColumn}”`, `După venit livrat, ${curLabel(cur)}.`, [hbars(items, cur, { share: true }),
+      grid.append(card("delivered.topProducts", `Top după „${state.analysis.meta.productColumn}”`, `După venit livrat, ${curLabel(cur)}.`, [hbars(items, cur, { share: true }),
         withTable([state.analysis.meta.productColumn, "Venit", "Pondere", "Comenzi"], items.map((i) => [i.name, nf2.format(i.value), pf.format(i.share), i.count]), [1, 2, 3])]));
     }
     panel.append(grid);
@@ -567,12 +718,12 @@
     k.append(kpi("Rata de pierdere", pf.format((x.counts.retur + x.counts.anulata) / (x.counts.total || 1)), null, "din numărul total de comenzi"));
     panel.append(k);
     const grid = el("div", { class: "grid-2" });
-    grid.append(card("Retur vs. anulare", `Împărțirea venitului pierdut, ${curLabel(cur)}.`, stackBar([
+    grid.append(card("lost.split", "Retur vs. anulare", `Împărțirea venitului pierdut, ${curLabel(cur)}.`, stackBar([
       { label: "Retur", value: row.retur, color: "var(--st-retur)" },
       { label: "Anulată", value: row.anulata, color: "var(--st-anulata)" },
     ], (v) => money(v, cur))));
     const tc = (x.topCustomers && x.topCustomers[cur]) || [];
-    grid.append(card(`Cele mai mari pierderi pe ${state.analysis.meta.customerColumn || "client"}`, `Retur + Anulată, ${curLabel(cur)}.`, [
+    grid.append(card("lost.topCustomers", `Cele mai mari pierderi pe ${state.analysis.meta.customerColumn || "client"}`, `Retur + Anulată, ${curLabel(cur)}.`, [
       hbars(tc.map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)" }),
       withTable([state.analysis.meta.customerColumn || "Client", "Pierdut", "Retur", "Anulată", "Comenzi"], tc.map((t) => [t.name, nf2.format(t.value), nf2.format(t.retur), nf2.format(t.anulata), t.count]), [1, 2, 3, 4]),
     ]));
@@ -613,7 +764,7 @@
     if (x.incompleteMonth && byMonth[x.incompleteMonth]) notes.push(el("p", { class: "note-line" }, [el("span", { class: "pill warn", text: "lună incompletă" }), ` ${monthLong(x.incompleteMonth)}: datele se opresc pe ${dateRo(x.lastDate)}, deci luna nu e comparabilă cu celelalte.`]));
     const zero = row.months.filter((m) => m.zeroDelivered).map((m) => monthLong(m.month));
     if (zero.length) notes.push(el("p", { class: "note-line" }, [el("span", { class: "pill bad", text: "0 livrări" }), ` ${zero.join(", ")}: au existat comenzi, dar niciuna livrată.`]));
-    panel.append(card(`Venit livrat pe lună (${curLabel(cur)})`, "Verde = cea mai bună lună, roșu = cea mai slabă, gri = restul.", [
+    panel.append(card("months.chart", `Venit livrat pe lună (${curLabel(cur)})`, "Verde = cea mai bună lună, roșu = cea mai slabă, gri = restul.", [
       columns(pts, cur, { aria: `Venit livrat pe luni în ${curLabel(cur)}; cea mai bună ${row.best.map(monthLong).join(", ")}, cea mai slabă ${row.worst.map(monthLong).join(", ")}` }),
       ...notes,
       withTable(["Luna", "Venit livrat", "Comenzi", "Față de luna anterioară"], row.months.map((m) => [
@@ -632,12 +783,12 @@
         el("span", { text: `Atenție: ${x.conflicts.map((c) => `ID-ul ${c.id}`).join(", ")} apare de mai multe ori cu conținut diferit. Rândurile au fost păstrate, deci ${[...conflictNames].join(", ")} ${conflictNames.size === 1 ? "poate avea" : "pot avea"} valori umflate. Sunt marcate cu ⚠.` })]));
     }
     const grid = el("div", { class: "grid-2" });
-    const mk = (title, items) => card(`Top după „${title}”`, null, [
+    const mk = (id, title, items) => card(id, `Top după „${title}”`, null, [
       hbars(items.map((i) => ({ ...i, flag: conflictNames.has(i.name) ? "conține un ID duplicat cu conținut diferit" : null })), cur, { share: true }),
       withTable([title, "Venit", "Pondere", "Comenzi"], items.map((i) => [i.name, nf2.format(i.value), pf.format(i.share), i.count]), [1, 2, 3]),
     ]);
-    if (x.customers) grid.append(mk(x.customerColumn, x.customers[cur] || []));
-    if (x.products) grid.append(mk(x.productColumn, x.products[cur] || []));
+    if (x.customers) grid.append(mk("top.customers", x.customerColumn, x.customers[cur] || []));
+    if (x.products) grid.append(mk("top.products", x.productColumn, x.products[cur] || []));
     panel.append(grid);
   }
 
@@ -654,10 +805,10 @@
     panel.append(k);
     const statuses = orderStatuses(x.statuses);
     const grid = el("div", { class: "grid-2" });
-    grid.append(card("Comenzi pe status", "Număr de comenzi.", [
+    grid.append(card("health.count", "Comenzi pe status", "Număr de comenzi.", [
       ...stackBar(statuses.map((s) => ({ label: s.status, value: s.count, color: statusColor(s.status) })), (v) => `${nf0.format(v)} com.`),
     ]));
-    grid.append(card(`Valoare pe status (${curLabel(cur)})`, "Unde se află banii.", [
+    grid.append(card("health.value", `Valoare pe status (${curLabel(cur)})`, "Unde se află banii.", [
       ...stackBar(statuses.map((s) => ({ label: s.status, value: s.values[cur] || 0, color: statusColor(s.status) })), (v) => money(v, cur)),
       withTable(["Status", "Comenzi", "Pondere", `Valoare (${curLabel(cur)})`], statuses.map((s) => [s.status, s.count, pf.format(s.share), nf2.format(s.values[cur] || 0)]), [1, 2, 3]),
     ]));
@@ -703,7 +854,14 @@
     panel.append(box);
     const id = state.id;
     try {
-      const res = await api(`/api/pivot?${pivotQuery(state.pivot)}`);
+      let res;
+      try { res = await postJson(`/api/pivot?${pivotQuery(state.pivot)}`, { view: viewFor(id) }); }
+      catch (err) {
+        // o coloană ascunsă între timp nu mai poate sta pe rânduri/coloane: revin la pivotul implicit
+        if (!state.pivot) throw err;
+        state.pivot = null;
+        res = await postJson(`/api/pivot?${pivotQuery(null)}`, { view: viewFor(id) });
+      }
       if (state.tab !== "pivot" || state.id !== id) return; // utilizatorul a plecat între timp
       state.pivot = { rows: res.pivot.spec.rows, cols: res.pivot.spec.cols, measure: res.pivot.spec.measure };
       state.pivotMeta = { dimensions: res.dimensions, measures: res.measures };
@@ -731,7 +889,7 @@
       if (p.currency !== null) meta.push(`sume în ${curLabel(p.currency)}`);
       const foot = el("div", { class: "detail-foot" }, [
         el("span", { text: meta.join(" · ") }),
-        el("button", { class: "btn-link", type: "button", text: "Descarcă pivotul (CSV)", onclick: () => download(`/api/pivot?${pivotQuery(state.pivot, { format: "csv" })}`, "pivot.csv", foot) }),
+        el("button", { class: "btn-link", type: "button", text: "Descarcă pivotul (CSV)", onclick: () => download(`/api/pivot?${pivotQuery(state.pivot, { format: "csv" })}`, "pivot.csv", foot, { view: viewFor(state.id) }) }),
       ]);
       box.replaceChildren(controls,
         p.rows.length ? pivotTable(p) : emptyState("Nu există comenzi pentru această combinație."),
@@ -742,9 +900,9 @@
     }
   }
 
-  async function download(url, filename, where) {
+  async function download(url, filename, where, body) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
       if (!r.ok) throw new Error("Nu am putut pregăti fișierul.");
       const href = URL.createObjectURL(await r.blob());
       const link = el("a", { href, download: filename });
@@ -768,8 +926,8 @@
     try {
       const q = new URLSearchParams({ id: state.id }); if (month) q.set("month", month);
       const [rep, piv] = await Promise.all([
-        api(`/api/report?${q}`),
-        api(`/api/pivot?${pivotQuery(state.pivot, { month })}`).catch(() => null),
+        postJson(`/api/report?${q}`, { view: viewFor(state.id) }),
+        postJson(`/api/pivot?${pivotQuery(state.pivot, { month })}`, { view: viewFor(state.id) }).catch(() => null),
       ]);
       const sel = $("#reportMonth");
       sel.replaceChildren(el("option", { value: "", text: "Tot fișierul" }), ...rep.months.map((m) => el("option", { value: m, text: monthLong(m) })));
@@ -876,21 +1034,22 @@
     const topList = (title, items) => el("div", { class: "report-col" }, [el("h3", { text: `Top după „${title}”` }), items.length ? hbars(items, cur, { share: true }) : emptyState("Fără date în această monedă.")]);
     if (d.top.customers) tops.push(topList(d.top.customerColumn, d.top.customers[cur] || []));
     if (d.top.products) tops.push(topList(d.top.productColumn, d.top.products[cur] || []));
-    if (tops.length) body.append(section(d.top.basis === "livrat" ? "Top clienți și produse (după venit livrat)" : "Top clienți și produse", el("div", { class: "grid-2" }, tops)));
+    const hidT = new Set(hiddenTabs());   // dashboard-urile ascunse de om lipsesc și din raport
+    if (tops.length && !hidT.has("top")) body.append(section(d.top.basis === "livrat" ? "Top clienți și produse (după venit livrat)" : "Top clienți și produse", el("div", { class: "grid-2" }, tops)));
 
     // 3. pivotul ales
-    if (pivot) {
+    if (pivot && !hidT.has("pivot")) {
       const sub = `${pivot.rowLabel}${pivot.colLabel ? ` × ${pivot.colLabel}` : ""} · ${pivot.measureLabel}${pivot.currency !== null ? ` (${curLabel(pivot.currency)})` : ""}`;
       body.append(section("Tabel pivot", el("p", { class: "sub", text: sub }), pivot.rows.length ? pivotTable(pivot) : emptyState("Nu există comenzi pentru acest pivot."), ...pivot.notes.map((n) => el("p", { class: "note-line", text: n }))));
     }
 
     // 4. venit pierdut + curățare
     const lostKids = [];
-    if (lost) {
+    if (lost && !hidT.has("lost")) {
       lostKids.push(el("p", {}, `Retur + anulare: ${money(lost.lost, cur)} (${pf.format(lost.share)} din valoarea tuturor comenzilor în ${curLabel(cur)}) · ${nComenzi(d.lost.counts.retur)} returnate, ${nf0.format(d.lost.counts.anulata)} anulate.`));
       const tc = (d.lost.topCustomers && d.lost.topCustomers[cur]) || [];
       if (tc.length) lostKids.push(el("h3", { text: `Cele mai mari pierderi pe „${m.customerColumn || "client"}”` }), hbars(tc.slice(0, 5).map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)" }));
-    } else lostKids.push(el("p", { text: "Fișierul nu are o coloană de status, deci venitul pierdut nu se poate separa." }));
+    } else if (!lost) lostKids.push(el("p", { text: "Fișierul nu are o coloană de status, deci venitul pierdut nu se poate separa." }));
     const r = rep.report;
     const cleaned = [
       `${nf0.format(r.kept)} rânduri păstrate din ${nf0.format(r.linesAfterHeader)}`,
@@ -902,7 +1061,7 @@
     ].filter(Boolean);
     lostKids.push(el("h3", { text: "Ce s-a curățat din fișier" }), el("p", { text: cleaned.join(" · ") + "." }));
     if (rep.month) lostKids.push(el("p", { class: "note-line", text: "Curățarea se referă la tot fișierul, nu doar la luna aleasă." }));
-    body.append(section("Venit pierdut și curățarea datelor", ...lostKids));
+    body.append(section(lost && !hidT.has("lost") ? "Venit pierdut și curățarea datelor" : "Curățarea datelor", ...lostKids));
     body.append(el("p", { class: "report-foot", text: "Toate cifrele sunt calculate de cod, după reguli fixe (fără AI). Monedele nu sunt convertite între ele." }));
   }
 
@@ -938,7 +1097,7 @@
     try {
       const q = new URLSearchParams({ a: cmp.a, b: cmp.b });
       if (cmp.currency !== null) q.set("currency", cmp.currency);
-      const res = await api(`/api/compare?${q}`);
+      const res = await postJson(`/api/compare?${q}`, { views: { [cmp.a]: viewFor(cmp.a), [cmp.b]: viewFor(cmp.b) } });
       cmp.data = res.compare; cmp.currency = res.compare.currency;
       renderCompare();
     } catch (e) {
@@ -980,11 +1139,11 @@
       const d = k.diff === null ? "—" : isPct ? `${signedPct(k.diff).replace("%", "")} pp` : k.money ? signedMoney(k.diff, "") : signedNum(k.diff);
       return [k.label, f(k.a), f(k.b), d, isPct ? "—" : signedPct(k.pct)];
     });
-    body.append(card("Cifre cheie", c.hasStatus ? "Venitul și valorile medii sunt pe comenzile livrate." : null, tableView(["Indicator", la, lb, "Diferență", "%"], kRows, [1, 2, 3, 4]), "cmp-card"));
+    body.append(plainCard("Cifre cheie", c.hasStatus ? "Venitul și valorile medii sunt pe comenzile livrate." : null, tableView(["Indicator", la, lb, "Diferență", "%"], kRows, [1, 2, 3, 4]), "cmp-card"));
 
     // luni
     if (c.months.length) {
-      body.append(card(`${c.hasStatus ? "Venit livrat" : "Valoare"} pe lună (${curLabel(cur)})`, c.sameCalendar ? "Aceleași luni din calendar, în ambele fișiere." : `Ianuarie ${la} lângă ianuarie ${lb}, și tot așa.`, [
+      body.append(plainCard(`${c.hasStatus ? "Venit livrat" : "Valoare"} pe lună (${curLabel(cur)})`, c.sameCalendar ? "Aceleași luni din calendar, în ambele fișiere." : `Ianuarie ${la} lângă ianuarie ${lb}, și tot așa.`, [
         el("ul", { class: "legend cmp-legend" }, [
           el("li", {}, [el("span", { class: "swatch", style: `background:${C_A}` }), la]),
           el("li", {}, [el("span", { class: "swatch", style: `background:${C_B}` }), lb]),
@@ -1008,7 +1167,7 @@
         r.key, nf2.format(r.a), nf2.format(r.b), signedMoney(r.diff, ""), signedPct(r.pct),
         el("span", { class: `pill ${TAG_CLASS[r.tag] || ""}`, text: tagText(r.tag) }),
       ]);
-      body.append(card(`După „${dim.name}”`, `${c.hasStatus ? "Venit livrat" : "Valoare"}, ${curLabel(cur)}. ${summary}`, [
+      body.append(plainCard(`După „${dim.name}”`, `${c.hasStatus ? "Venit livrat" : "Valoare"}, ${curLabel(cur)}. ${summary}`, [
         el("div", { class: "controls cmp-dims" }, [el("span", { class: "controls-label", text: "Compară după" }), seg]),
         tableViewNodes([dim.name, la, lb, "Diferență", "%", ""], rows, [1, 2, 3, 4]),
       ], "cmp-card"));
@@ -1020,7 +1179,7 @@
     const askC = async (q) => {
       out.replaceChildren(el("span", { class: "loading" }, [el("span", { class: "spinner", "aria-hidden": "true" }), "Calculez…"]));
       try {
-        const res = await api(`/api/compare-ask?a=${cmp.a}&b=${cmp.b}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q }) });
+        const res = await postJson(`/api/compare-ask?a=${cmp.a}&b=${cmp.b}`, { question: q, views: { [cmp.a]: viewFor(cmp.a), [cmp.b]: viewFor(cmp.b) } });
         out.replaceChildren();
         if (!res.answer) { out.append(emptyState(res.error || "Nu pot răspunde la asta.")); return; }
         const a = res.answer;
@@ -1045,7 +1204,7 @@
           const foot = el("div", { class: "detail-foot" });
           if (d.total > d.rows.length) foot.append(el("span", { text: `Afișez primele ${nf0.format(d.rows.length)} din ${nf0.format(d.total)}.` }));
           foot.append(el("button", { class: "btn-link", type: "button", text: "Descarcă toate (CSV)", onclick: () => {
-            fetch(`/api/compare-ask?a=${cmp.a}&b=${cmp.b}&format=csv&side=${side}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q }) })
+            fetch(`/api/compare-ask?a=${cmp.a}&b=${cmp.b}&format=csv&side=${side}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q, views: { [cmp.a]: viewFor(cmp.a), [cmp.b]: viewFor(cmp.b) } }) })
               .then((r) => { if (!r.ok) throw new Error("Nu am putut pregăti fișierul."); return r.blob(); })
               .then((blob) => { const href = URL.createObjectURL(blob); const link = el("a", { href, download: `comenzi-${x.label}.csv` }); document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(href), 2000); })
               .catch((e) => foot.append(el("span", { class: "error-text", text: e.message })));
@@ -1164,7 +1323,7 @@
     const out = $("#answer");
     out.replaceChildren(el("span", { class: "loading" }, [el("span", { class: "spinner", "aria-hidden": "true" }), "Calculez…"]));
     try {
-      const res = await api(`/api/ask?id=${encodeURIComponent(state.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
+      const res = await postJson(`/api/ask?id=${encodeURIComponent(state.id)}`, { question, view: viewFor(state.id) });
       out.replaceChildren();
       if (res.error || !res.answer) {
         out.append(emptyState(res.error || "Nu pot răspunde la asta din acest fișier."));
@@ -1203,7 +1362,9 @@
       if (a.detail && a.detail.total > 0) {
         const d = a.detail;
         const label = `Vezi ${d.total === 1 ? "comanda folosită" : `cele ${nComenzi(d.total)} folosite`}`;
-        const body = [tableView(d.columns, d.rows, [0])];
+        const hid = hiddenColumnNames();
+        const keep = d.columns.map((c, i) => i).filter((i) => !hid.has(d.columns[i]));
+        const body = [tableView(keep.map((i) => d.columns[i]), d.rows.map((r) => keep.map((i) => r[i])), [0])];
         const foot = el("div", { class: "detail-foot" });
         if (d.total > d.rows.length) foot.append(el("span", { text: `Afișez primele ${nf0.format(d.rows.length)} din ${nf0.format(d.total)}.` }));
         foot.append(el("button", { class: "btn-link", type: "button", text: "Descarcă toate (CSV)", onclick: () => downloadDetail(question, foot) }));
@@ -1217,7 +1378,7 @@
 
   async function downloadDetail(question, foot) {
     try {
-      const r = await fetch(`/api/ask?id=${encodeURIComponent(state.id)}&format=csv`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
+      const r = await fetch(`/api/ask?id=${encodeURIComponent(state.id)}&format=csv`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question, view: viewFor(state.id) }) });
       if (!r.ok) throw new Error("Nu am putut pregăti fișierul.");
       const url = URL.createObjectURL(await r.blob());
       const link = el("a", { href: url, download: "comenzi-folosite.csv" });
@@ -1290,6 +1451,16 @@
     const label = $("#cmpCopy span"), url = `${location.origin}/c/${cmp.a}/${cmp.b}`;
     try { await navigator.clipboard.writeText(url); label.textContent = "Link copiat"; } catch { label.textContent = url; }
     setTimeout(() => { label.textContent = "Copiază linkul"; }, 2500);
+  });
+  // „Personalizează” se închide la un click în afara lui și la Escape (focusul revine pe buton)
+  // composedPath: drumul de la începutul click-ului; butoanele din panou se redesenează (și ies din pagină)
+  // înainte ca click-ul să ajungă aici, deci `contains(e.target)` le-ar socoti „în afară”
+  document.addEventListener("click", (e) => {
+    const p = $("#personalize");
+    if (p.open && !e.composedPath().includes(p)) p.open = false;
+  });
+  $("#personalize").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("#personalize").open) { $("#personalize").open = false; $("#personalize summary").focus(); }
   });
   $("#reportClose").addEventListener("click", closeReport);
   $("#reportPrint").addEventListener("click", () => window.print());

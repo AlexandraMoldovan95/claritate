@@ -23,7 +23,7 @@ try {
   const roles = await fetch(`${base}/api/roles`);
   assert(roles.status === 200, `GET /api/roles status 200 (got ${roles.status})`);
 
-  // Rutele /api/view, /api/set-roles, /api/ask iau id-ul din query string,
+  // Rutele /api/view, /api/ask iau id-ul din query string,
   // nu din path (vezi comentariul din backend/app.ts - orice ruta /api/...
   // cu 2+ segmente de path primea 404 direct de la platforma Vercel, deci
   // am mutat id-ul in query ca sa ramanem mereu pe un singur segment).

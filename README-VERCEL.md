@@ -11,7 +11,7 @@ Codul din `backend/core/*` (detectarea coloanelor, curățarea, cele 6 dashboard
 - **Stocare**: Upstash Redis, prin integrarea Vercel Marketplace (`@upstash/redis`, `Redis.fromEnv()`). Inițial am încercat `@vercel/kv`, dar e deprecat — avertismentul apare chiar la build. `vercelKvStore()` din `backend/db.ts` nu s-a schimbat de atunci (ia orice obiect cu `.get`/`.set`, indiferent cine e în spate).
 - **Fișiere statice** (`public/`): `index.html`, `frontend/*`, `examples/*.csv`, `og.jpg` — servite direct de CDN-ul Vercel, nu prin funcție. `vercel.json` rescrie `/d/:id` → `/index.html`, ca linkurile de dashboard partajate să încarce pagina (care apoi cere datele de la API prin JS).
 - **`api/_examples.generated.ts`** — textul celor 4 CSV-uri demo, embedat ca string în cod, generat din `public/examples/*.csv`. Nu are legătură cu Edge/Node — pur și simplu nu are sens să citim de pe disc la fiecare request fișiere care nu se schimbă niciodată.
-- **Rutele dashboard-ului iau id-ul din query string, nu din path**: `/api/view?id=...`, `/api/set-roles?id=...`, `/api/ask?id=...` — nu `/api/view/:id` etc. Motivul e bug-ul de mai jos.
+- **Rutele dashboard-ului iau id-ul din query string, nu din path**: `/api/view?id=...`, `/api/ask?id=...` — nu `/api/view/:id` etc. Motivul e bug-ul de mai jos.
 
 `main.ts`, `dev.ts`, `deno.json`, `frontend/`, `examples/` (la rădăcină) au rămas ca istoric Val Town/Deno — nu mai rulează, `public/` e copia activă.
 
