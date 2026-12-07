@@ -76,7 +76,21 @@ assert(dv.analysis.dashboards.view.measure === "count" && tc.length === 5 && tc.
 const dd = await (await app.request(`/api/view?id=${id}`, json({ view: { measure: "profit", top: 99, order: "x" } }))).json() as D;
 assert(JSON.stringify(dd.analysis.dashboards.view) === JSON.stringify({ measure: "delivered", top: 10, order: "desc" }), "valori nevalide → indicatorul, topul și ordinea implicite");
 
-// 6. ce nu e valid se ignoră, nu strică nimic
+// 6. din recenzia din 7.12.2026: ce vine de la alt fișier sau e prea lung nu dă rezultate goale fără explicație
+const noQty = "Client,Valoare\nANA,10\nBOB,20\nANA,5\n";
+const up3 = await (await app.request("/api/upload", json({ filename: "fara-cantitate.csv", text: noQty }))).json() as { id: string };
+const nq = await (await app.request(`/api/view?id=${up3.id}`, json({ view: { measure: "qty" } }))).json() as D;
+assert(nq.analysis.dashboards.view.measure === "count", "cantitate aleasă pe alt fișier, aici fără coloană de cantitate → număr de comenzi");
+const longVal = "x".repeat(600);
+const lv = await (await app.request(`/api/view?id=${id}`, json({ view: { filters: { cats: { Client: longVal } } } }))).json() as V;
+assert(!lv.analysis.view.active && lv.analysis.view.orders === 129, "o valoare de filtru prea lungă se ignoră (nu se taie ca să nu mai potrivească nimic)");
+const csvAsk = await app.request(`/api/ask?id=${id}&format=csv`, json({ question: "Câte comenzi sunt?", view: { hide: [client.index] } }));
+const head = (await csvAsk.text()).split("\r\n")[0];
+assert(csvAsk.status === 200 && !head.split(";").includes(client.name), `CSV-ul comenzilor nu conține coloana ascunsă (antet: ${head.replace("﻿", "")})`);
+const cmpHide = await (await app.request(`/api/compare?a=${id}&b=${up2.id}`, json({ views: { [id]: { hide: [client.index] } } }))).json() as { compare: { matches: { a: string }[] } };
+assert(cmpHide.compare.matches.some((m) => m.a === client.name), "comparația folosește doar rolurile: o coloană ascunsă pe dashboard rămâne în comparație");
+
+// 7. ce nu e valid se ignoră, nu strică nimic
 const junk = await app.request(`/api/view?id=${id}`, json({ view: { roles: { "x": "date", [client.index]: "admin" }, hide: ["1", -3, 99999] } }));
 const j = await junk.json() as A;
 assert(junk.status === 200 && j.analysis.meta.customerColumn === client.name && j.analysis.columns.every((c) => !c.hidden), "alegeri invalide: ignorate, dashboard-ul neschimbat");

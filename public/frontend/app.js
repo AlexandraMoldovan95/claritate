@@ -123,7 +123,7 @@
     get(key, fallback) {
       try {
         const v = localStorage.getItem(key);
-        if (v !== null) { const x = JSON.parse(v); if (typeof x === typeof fallback && Array.isArray(x) === Array.isArray(fallback)) return x; }
+        if (v !== null) { const x = JSON.parse(v); if (x !== null && typeof x === typeof fallback && Array.isArray(x) === Array.isArray(fallback)) return x; }
       } catch { /* stocare blocată sau valoare stricată: valoarea implicită */ }
       return key in memoryPrefs ? memoryPrefs[key] : fallback;
     },
@@ -185,20 +185,38 @@
   }
 
   async function loadById(id) {
+    viewSeq++;   // un răspuns încă pe drum pentru fișierul de dinainte nu se mai desenează
     setStatus("Deschid dashboard-ul…", "loading");
     try { show(await postJson(`/api/view?id=${encodeURIComponent(id)}`, { view: viewFor(id) }), false); }
     catch (e) { setStatus(e.message, "error"); history.replaceState(null, "", "/"); }
   }
 
-  /** Recalculează dashboard-ul pe alegerile de acum, fără să sară la începutul paginii. */
-  async function refreshView() {
+  /** Pune focusul înapoi pe controlul cu același id (redesenat între timp) sau pe primul dintre `fallback`. */
+  function restoreFocus(id, fallback = []) {
+    for (const x of [id, ...fallback]) {
+      const node = x && (x.startsWith("#") || x.startsWith("[") ? document.querySelector(x) : document.getElementById(x));
+      if (node) { node.focus({ preventScroll: true }); return; }
+    }
+  }
+  let viewSeq = 0;   // numai răspunsul la ultima cerere se desenează (două alegeri rapide pot sosi invers)
+
+  /** Recalculează dashboard-ul pe alegerile de acum, fără să sară la începutul paginii.
+   *  Focusul rămâne pe controlul folosit (redesenat), ca la tastatură să nu pornești iar de sus. */
+  async function refreshView(opts = {}) {
     const wasOpen = $("#structureCard").open, y = window.scrollY;
+    const focusId = document.activeElement && document.activeElement.id;
+    const seq = ++viewSeq, id = state.id;
     try {
-      const data = await postJson(`/api/view?id=${encodeURIComponent(state.id)}`, { view: viewFor(state.id) });
+      const data = await postJson(`/api/view?id=${encodeURIComponent(id)}`, { view: viewFor(id) });
+      if (seq !== viewSeq || data.id !== state.id) return;   // între timp: altă alegere sau alt fișier
       show(data, false, { stay: true });
       $("#structureCard").open = wasOpen;
       window.scrollTo({ top: y, behavior: "instant" });
-    } catch (e) { alertInline($("#structure"), e.message); }
+      // un răspuns la o întrebare, calculat înainte de schimbare, nu mai e pe datele de acum
+      const ans = $("#answer");
+      if (ans.querySelector(".answer-plan")) ans.replaceChildren(el("p", { class: "note-line", text: "Ai schimbat filtrele sau alegerile, deci răspunsul de dinainte nu mai e pe datele de acum. Întreabă din nou." }));
+      restoreFocus(focusId, opts.focus || []);
+    } catch (e) { if (seq === viewSeq) alertInline($("#structure"), e.message); }
   }
 
   function show(data, push, opts = {}) {
@@ -208,7 +226,9 @@
     // filtrele cu care a calculat serverul (cele nevalide pentru acest fișier sunt scoase)
     if (data.analysis.view) state.filters = { ...NO_FILTERS(), ...data.analysis.view.filters };
     const curs = data.analysis.dashboards.summary.currencies.map((c) => c.currency);
-    if (!curs.includes(state.currency)) state.currency = curs[0] ?? "";
+    // fără comenzi rămase (filtre), moneda aleasă se păstrează pentru când revin
+    if (curs.length && !curs.includes(state.currency)) state.currency = curs[0];
+    if (state.currency === null) state.currency = "";
     if (push) history.pushState({ id: data.id }, "", `/d/${data.id}`);
     setStatus("");
     $("#start").hidden = true;
@@ -269,14 +289,14 @@
     for (const c of a.columns) {
       const shown = c.roleShown || c.role;   // o categorie ascunsă e ignorată în calcul, dar își păstrează rolul în listă
       const isHidden = hiddenCols.has(c.index);
-      const sel = el("select", { "aria-label": `Rolul coloanei ${c.name}`, onchange: (e) => changeRole(c.index, e.target.value) },
+      const sel = el("select", { id: `role-${c.index}`, "aria-label": `Rolul coloanei ${c.name}`, onchange: (e) => changeRole(c.index, e.target.value) },
         ROLE_OPTIONS.map(([v, l]) => el("option", { value: v, selected: v === shown }, l)));
       tbody.append(el("tr", { class: isHidden ? "is-hidden" : "" }, [
         el("td", {}, [el("div", { class: "col-name", text: c.name }), el("div", { class: "samples", text: c.samples.slice(0, 3).join(" · ") })]),
         el("td", {}, sel),
         el("td", {}, el("span", { class: "by-tag" + (c.detectedBy === "manual" ? " manual" : ""), text: c.detectedBy === "manual" ? "ales de tine" : `după ${c.detectedBy}` })),
         el("td", {}, el("button", {
-          type: "button", class: "btn-chip", "aria-pressed": String(isHidden),
+          type: "button", class: "btn-chip", id: `colhide-${c.index}`, "aria-pressed": String(isHidden),
           "aria-label": `${isHidden ? "Arată" : "Ascunde"} coloana ${c.name}`, onclick: () => toggleColumn(c.index),
         }, isHidden ? "Arată" : "Ascunde")),
       ]));
@@ -310,7 +330,7 @@
   function resetMyColumns() {
     prefs.remove(rolesKey(state.id));
     prefs.remove(hiddenColsKey(state.id));
-    refreshView();
+    refreshView({ focus: ["#structure select"] });
   }
 
   /** Numele coloanelor pe care omul le-a ascuns: nu apar în tabelele de comenzi. */
@@ -403,6 +423,8 @@
     hidden ? set.add(id) : set.delete(id);
     prefs.set("claritate-hidden-cards", [...set]);
     renderPanel(); renderPersonalize();
+    if (hidden) restoreFocus("hiddenNoteBtn", ["#panel .panel-head h2"]);
+    else restoreFocus(null, ["#personalizePanel .hidden-cards button", "pc-hidden-h"]);
   }
 
   function setTabHidden(id, hidden) {
@@ -411,12 +433,14 @@
     if (TABS.every((t) => set.has(t.id))) return;   // măcar un dashboard rămâne
     prefs.set("claritate-hidden-tabs", [...set]);
     renderTabs(); renderPanel(); renderPersonalize();
+    restoreFocus(`pt-${id}`);   // bifa redesenată
   }
 
   function showAllTabsAndCards() {
     prefs.remove("claritate-hidden-tabs");
     prefs.remove("claritate-hidden-cards");
     renderTabs(); renderPanel(); renderPersonalize();
+    restoreFocus(`pt-${TABS[0].id}`);
   }
 
   function renderPanel() {
@@ -435,9 +459,10 @@
     if (mine.length) {
       const note = el("p", { class: "note-line hidden-note" }, [
         `${mine.length === 1 ? "Un card ascuns" : `${mine.length} carduri ascunse`} de tine în acest dashboard. `,
-        el("button", { type: "button", class: "btn-link", text: mine.length === 1 ? "Arată-l" : "Arată-le", onclick: () => {
+        el("button", { type: "button", class: "btn-link", id: "hiddenNoteBtn", text: mine.length === 1 ? "Arată-l" : "Arată-le", onclick: () => {
           prefs.set("claritate-hidden-cards", hiddenCards().filter((id) => !mine.includes(id)));
           renderPanel(); renderPersonalize();
+          restoreFocus(null, ["#panel .panel-head h2"]);
         } }),
       ]);
       const headEl = panel.querySelector(".panel-head");
@@ -454,7 +479,7 @@
     refreshView();
   }
 
-  function clearFilters() { state.filters = NO_FILTERS(); refreshView(); }
+  function clearFilters() { state.filters = NO_FILTERS(); refreshView({ focus: ["f-from", "f-status", "f-cat-0", "v-measure"] }); }
 
   /** Indicatorul, topul și ordinea: ținute minte pe dispozitiv, aplicate pe toate dashboard-urile și pe pivot. */
   function setDash(patch) {
@@ -462,7 +487,7 @@
     if (patch.measure && state.pivot) state.pivot = { ...state.pivot, measure: patch.measure };
     refreshView();
   }
-  function resetDash() { prefs.remove("claritate-view"); if (state.pivot) state.pivot = { ...state.pivot, measure: "delivered" }; refreshView(); }
+  function resetDash() { prefs.remove("claritate-view"); if (state.pivot) state.pivot = { ...state.pivot, measure: "delivered" }; refreshView({ focus: ["v-measure"] }); }
 
   function filterText(f) {
     const parts = [];
@@ -477,7 +502,7 @@
   function renderFilters() {
     const bar = $("#filterBar"), sum = $("#filterSummary");
     const v = state.analysis.view;
-    if (!v) { bar.hidden = true; sum.hidden = true; return; }
+    if (!v) { bar.hidden = true; sum.replaceChildren(); sum.classList.add("is-empty"); return; }
     const f = state.filters, o = v.options;
     const pick = (id, label, value, options, allLabel, onChange) => {
       const sel = el("select", { id, onchange: (e) => onChange(e.target.value || null) }, [
@@ -531,12 +556,15 @@
         el("div", { class: "filter-fields", role: "group", "aria-labelledby": "showTitle" }, shows),
       ]),
     );
-    sum.hidden = !v.active;
-    sum.replaceChildren(...(v.active ? [
+    // rămâne mereu în pagină (o regiune aria-live ascunsă cu hidden nu se anunță) și se schimbă doar când are alt text
+    const parts = v.active ? [
       el("strong", { text: "Filtre active: " }), filterText(v.filters),
       ` · ${nf0.format(v.orders)} din ${nComenzi(v.total)}`,
       v.noDate ? ` (${nComenzi(v.noDate)} fără dată nu intră când filtrezi pe perioadă)` : "",
-    ] : []));
+    ] : [el("span", { class: "visually-hidden", text: "Fără filtre: se vede tot fișierul." })];
+    const probe = el("p", {}, parts);
+    sum.classList.toggle("is-empty", !v.active);
+    if (probe.textContent !== sum.textContent) sum.replaceChildren(...parts);
   }
 
   /** „Personalizează”: ce dashboard-uri și carduri vede omul. Ține doar în acest browser. */
@@ -557,7 +585,7 @@
     box.replaceChildren(...[
       el("h3", { text: "Dashboard-uri afișate" }),
       tabList,
-      el("h3", { text: "Carduri ascunse" }),
+      el("h3", { id: "pc-hidden-h", tabindex: "-1", text: "Carduri ascunse" }),
       hiddenList.length
         ? el("ul", { class: "hidden-cards" }, hiddenList.map(([id, name]) => el("li", {}, [
           el("span", { text: `${tabOfCard(id)} · ${name}` }),
@@ -574,7 +602,7 @@
     $("#personalizeCount").hidden = !n;
   }
 
-  const head = (title, text) => el("div", { class: "panel-head" }, el("div", {}, [el("h2", { text: title }), text ? el("p", { text }) : null]));
+  const head = (title, text) => el("div", { class: "panel-head" }, el("div", {}, [el("h2", { text: title, tabindex: "-1" }), text ? el("p", { text }) : null]));
   const emptyState = (text) => el("div", { class: "empty-state" }, [el("span", { html: ICON.info, "aria-hidden": "true" }), el("span", { text })]);
   const kpi = (label, value, cur, note, opts = {}) => el("div", { class: "kpi" + (opts.hero ? " hero" : "") }, [
     el("div", { class: "label", text: label }),
@@ -1083,6 +1111,8 @@
     const body = $("#reportBody");
     body.replaceChildren(el("span", { class: "loading" }, [el("span", { class: "spinner", "aria-hidden": "true" }), "Pregătesc raportul…"]));
     $("#reportClose").focus();
+    const fv = state.analysis.view;
+    if (fv && fv.active && fv.orders === 0) { body.replaceChildren(emptyState("Nicio comandă nu trece de filtrele alese, deci n-am ce pune în raport. Schimbă sau șterge un filtru.")); return; }
     try {
       const q = new URLSearchParams({ id: state.id }); if (month) q.set("month", month);
       const [rep, piv] = await Promise.all([

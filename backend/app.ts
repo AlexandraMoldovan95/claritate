@@ -11,7 +11,7 @@ import { buildPivot, defaultPivotSpec, MEASURES, pivotCsv, pivotDimensions, type
 import { buildDashboards } from "./core/aggregate.js";
 import { answerCompare, compare, type Side } from "./core/compare.js";
 import { csvField } from "./core/csv.js";
-import { analyzeView, DEFAULT_VIEW, NO_FILTERS, parseView, type ViewOptions } from "./core/view.js";
+import { analyzeView, DEFAULT_VIEW, parseView, type ViewOptions } from "./core/view.js";
 import { OG_IMAGE } from "./og_image.js";
 
 // overrides: rolurile salvate la upload-urile de dinainte de 7.12.2026, când se puteau schimba pe server.
@@ -215,8 +215,8 @@ export function createApp(deps: Deps) {
     const up = await load(id);
     if (!up) return null;
     const raw = views && typeof views === "object" ? (views as Record<string, unknown>)[id] : undefined;
-    // la comparație contează doar rolurile și coloanele ascunse ale omului; filtrele țin de dashboard
-    const { analysis, records } = analyzeFor(up, raw === undefined ? DEFAULT_VIEW : { ...parseView(raw), filters: NO_FILTERS });
+    // la comparație contează doar rolurile corectate de om; filtrele, ascunderile și indicatorul țin de dashboard
+    const { analysis, records } = analyzeFor(up, raw === undefined ? DEFAULT_VIEW : { ...DEFAULT_VIEW, roles: parseView(raw).roles });
     return { id: up.id, filename: up.filename, analysis, records };
   };
   app.on(["GET", "POST"], "/api/compare", async (c) => {
@@ -264,6 +264,13 @@ export function createApp(deps: Deps) {
       if (JSON.stringify(modelPlan) !== JSON.stringify(res.plan)) {
         console.log(`[ask] plasa de siguranță a corectat planul. model: ${JSON.stringify(modelPlan)} → corectat: ${JSON.stringify(res.plan)}`);
       }
+    }
+    // coloanele ascunse de om lipsesc și din comenzile din spatele răspunsului (în pagină și în CSV)
+    const hiddenNames = new Set(analysis.columns.filter((col) => col.hidden).map((col) => col.name));
+    if (res.answer && hiddenNames.size) {
+      const d = res.answer.detail;
+      const keep = d.columns.map((_, i) => i).filter((i) => i === 0 || !hiddenNames.has(d.columns[i]));   // 0 = „Rând”
+      res.answer.detail = { ...d, columns: keep.map((i) => d.columns[i]), rows: d.rows.map((r) => keep.map((i) => r[i])) };
     }
     // „Descarcă toate (CSV)”: toate comenzile din spatele răspunsului, cu coloanele fișierului.
     // „;” + BOM, ca Excel-ul în română să le deschidă direct pe coloane, cu diacritice.

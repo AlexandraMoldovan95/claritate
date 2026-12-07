@@ -43,6 +43,7 @@ export interface ViewInfo {
 
 const MAX_COLUMNS = 300;
 const MAX_VALUES = 300;     // valori pe coloană în lista de filtre (cele mai frecvente)
+const MAX_TEXT = 500;       // o valoare (sau un status, un nume de coloană) mai lungă nu se oferă și nu se primește ca filtru
 const MONTH_RE = /^\d{4}-\d{2}$/;
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -70,11 +71,12 @@ function parseFilters(raw: unknown): Filters {
   const month = (x: unknown) => typeof x === "string" && MONTH_RE.test(x) ? x : null;
   let from = month(raw.from), to = month(raw.to);
   if (from && to && from > to) [from, to] = [to, from];   // capetele inversate: le întorc, nu dau eroare
-  const status = typeof raw.status === "string" && raw.status.trim() ? raw.status.slice(0, 60) : null;
+  // prea lungă = ignorată (nu tăiată: o valoare tăiată n-ar mai potrivi niciun rând)
+  const status = typeof raw.status === "string" && raw.status.trim() && raw.status.length <= MAX_TEXT ? raw.status : null;
   const cats: Record<string, string> = {};
   if (isObj(raw.cats)) {
     for (const [col, val] of Object.entries(raw.cats).slice(0, 20)) {
-      if (col.length <= 120 && typeof val === "string" && val !== "") cats[col] = val.slice(0, 200);
+      if (col.length <= MAX_TEXT && typeof val === "string" && val !== "" && val.length <= MAX_TEXT) cats[col] = val;
     }
   }
   return { from, to, status, cats };
@@ -83,10 +85,10 @@ function parseFilters(raw: unknown): Filters {
 /** Lista din care omul își alege filtrele: din TOT fișierul, nu din ce a rămas după filtre. */
 function filterOptions(a: Analysis, records: CleanRecord[]): ViewInfo["options"] {
   const months = [...new Set(records.map((r) => r.month).filter(Boolean) as string[])].sort();
-  const statuses = a.meta.hasStatus ? [...new Set(records.map((r) => r.status).filter(Boolean) as string[])] : [];
-  const columns = a.columns.filter((c) => c.role === "category").map((c) => {
+  const statuses = a.meta.hasStatus ? [...new Set(records.map((r) => r.status).filter((s): s is string => !!s && s.length <= MAX_TEXT))] : [];
+  const columns = a.columns.filter((c) => c.role === "category" && c.name.length <= MAX_TEXT).map((c) => {
     const count = new Map<string, number>();
-    for (const r of records) { const v = r.cats[c.name]; if (v) count.set(v, (count.get(v) ?? 0) + 1); }
+    for (const r of records) { const v = r.cats[c.name]; if (v && v.length <= MAX_TEXT) count.set(v, (count.get(v) ?? 0) + 1); }
     const sorted = [...count.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], "ro")).map(([v]) => v);
     return { name: c.name, values: sorted.slice(0, MAX_VALUES).sort((x, y) => x.localeCompare(y, "ro")), more: Math.max(0, sorted.length - MAX_VALUES) };
   });
@@ -145,7 +147,11 @@ export function analyzeView(raw: string, filename: string, stored: Record<string
   const f = applyFilters(a, all, view.filters);
   const active = f.records.length !== all.length || !!(f.filters.from || f.filters.to || f.filters.status || Object.keys(f.filters.cats).length);
   // fără valori în fișier, indicatorii de bani nu au sens: rămâne numărul de comenzi
-  const dash: DashOptions = !a.meta.hasValue && (view.dash.measure === "delivered" || view.dash.measure === "value") ? { ...view.dash, measure: "count" } : view.dash;
+  // un indicator pe care fișierul nu-l are (bani fără valori, cantitate fără coloană de cantitate) devine
+  // numărul de comenzi: alegerea ține de dispozitiv, deci poate veni de la alt fișier
+  const hasQty = a.columns.some((c) => c.role === "quantity");
+  const m = view.dash.measure;
+  const dash: DashOptions = (!a.meta.hasValue && (m === "delivered" || m === "value")) || (!hasQty && m === "qty") ? { ...view.dash, measure: "count" } : view.dash;
   const custom = dash.measure !== DEFAULT_DASH.measure || dash.top !== DEFAULT_DASH.top || dash.order !== DEFAULT_DASH.order;
   if (active || custom) {
     a.dashboards = buildDashboards(f.records, {

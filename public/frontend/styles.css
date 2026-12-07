@@ -306,7 +306,7 @@ details.fold > summary h2 { margin: 0; }
 }
 .filter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
 .filter-group + .filter-group { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
-.filter-head .btn-link { min-height: 32px; font-size: .85rem; }
+.filter-head .btn-link { font-size: .85rem; }   /* 44 px, ca orice țintă tactilă (din .btn-link) */
 .filter-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (min-width: 720px) { .filter-fields { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
 .filter-summary {
@@ -314,6 +314,7 @@ details.fold > summary h2 { margin: 0; }
   background: var(--primary-50); color: var(--text-2); border: 1px solid var(--primary-100);
 }
 .filter-summary strong { color: var(--primary-700); }
+.filter-summary.is-empty { padding: 0; margin: 0; border: 0; background: none; }
 .personalize { position: relative; }
 .personalize > summary { list-style: none; }
 .personalize > summary::-webkit-details-marker { display: none; }
@@ -326,7 +327,7 @@ details.fold > summary h2 { margin: 0; }
 }
 .personalize-panel h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 14px 0 6px; }
 .check-list, .hidden-cards { list-style: none; margin: 0; padding: 0; }
-.check-list li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.check-list li { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .check-list input { width: 20px; height: 20px; accent-color: var(--primary); flex: none; }
 .check-list label { cursor: pointer; }
 .hidden-cards li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; border-top: 1px solid var(--border-soft); font-size: .9rem; }
