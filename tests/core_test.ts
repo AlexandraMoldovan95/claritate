@@ -8,6 +8,7 @@ import { answerQuestion } from "../backend/core/ask.ts";
 import { parseNumber, parseDate, normalizeStatus, looksNumeric } from "../backend/core/normalize.ts";
 import { csvField } from "../backend/core/csv.ts";
 import { kvUploadLimiter } from "../backend/upload-limit.ts";
+import { editKeyMatches, newEditKey } from "../backend/edit-key.ts";
 
 const load = (f: string) => Deno.readTextFile(new URL(`../public/examples/${f}`, import.meta.url));
 const byCur = <T extends { currency: string }>(xs: T[], c: string) => xs.find((x) => x.currency === c)!;
@@ -180,4 +181,17 @@ Deno.test("limita de încărcări: 30 pe oră de la un client, 1.000 pe zi în t
   t = new Date("2026-12-06T11:05:00Z");                        // ora următoare: clientul are voie din nou
   assertEquals(await lim.check("1.1.1.1"), null);
   assertEquals(await lim.check("3.3.3.3"), "day");             // a 6-a reușită de azi depășește plafonul zilei (5)
+});
+
+Deno.test("cheia de editare: doar cheia exactă schimbă rolurile; linkul singur, nu", () => {
+  const k = newEditKey();
+  assert(/^[0-9a-f]{32}$/.test(k), "32 de caractere hex (16 octeți aleatori)");
+  assert(newEditKey() !== k, "fiecare upload primește altă cheie");
+  assertEquals(editKeyMatches(k, k), true);
+  assertEquals(editKeyMatches(k, k.slice(0, -1) + (k.endsWith("0") ? "1" : "0")), false);   // un caracter diferit
+  assertEquals(editKeyMatches(k, k.slice(0, 10)), false);       // o bucată din cheie
+  assertEquals(editKeyMatches(k, ""), false);                  // cine are doar linkul
+  assertEquals(editKeyMatches(k, null), false);
+  assertEquals(editKeyMatches(undefined, k), false);           // dashboard de dinainte de cheie: nimeni
+  assertEquals(editKeyMatches(undefined, undefined), false);
 });

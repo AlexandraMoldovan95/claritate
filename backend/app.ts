@@ -11,12 +11,14 @@ import { buildPivot, defaultPivotSpec, MEASURES, pivotCsv, pivotDimensions, type
 import { buildDashboards } from "./core/aggregate.js";
 import { answerCompare, compare, type Side } from "./core/compare.js";
 import { csvField } from "./core/csv.js";
+import { editKeyMatches, newEditKey } from "./edit-key.js";
 import { OG_IMAGE } from "./og_image.js";
 
-export interface StoredUpload { id: string; filename: string; raw: string; overrides: Record<string, Role> }
+// editKey: lipsește la upload-urile de dinainte de 7.12.2026 (rolurile lor nu se mai pot schimba)
+export interface StoredUpload { id: string; filename: string; raw: string; overrides: Record<string, Role>; editKey?: string }
 
 export interface Store {
-  save(filename: string, raw: string): Promise<string>;
+  save(filename: string, raw: string, editKey: string): Promise<string>;
   get(id: string): Promise<StoredUpload | null>;
   setOverrides(id: string, overrides: Record<string, Role>): Promise<void>;
 }
@@ -128,8 +130,10 @@ export function createApp(deps: Deps) {
       }
     }
     const { analysis } = analyze(text, filename);        // aruncă AnalysisError pe fișiere proaste
-    const id = await deps.store.save(filename, text);
-    return c.json({ id, analysis });
+    // Cheia de editare pleacă doar în acest răspuns, la cine a urcat fișierul; /api/view nu o trimite.
+    const editKey = newEditKey();
+    const id = await deps.store.save(filename, text, editKey);
+    return c.json({ id, analysis, editKey });
   });
 
   const load = async (id: string) => {
@@ -230,6 +234,10 @@ export function createApp(deps: Deps) {
   app.post("/api/set-roles", async (c) => {
     const up = await load(c.req.query("id") ?? "");
     if (!up) return c.json({ error: "Nu am găsit acest dashboard." }, 404);
+    // Linkul e pentru văzut: rolurile le schimbă doar browserul care a urcat fișierul (are cheia).
+    if (!editKeyMatches(up.editKey, c.req.header("x-edit-key"))) {
+      return c.json({ error: "Rolurile coloanelor le poate schimba doar cine a urcat fișierul, din browserul în care l-a urcat." }, 403);
+    }
     const body = await c.req.json().catch(() => ({})) as { overrides?: Record<string, string> };
     const overrides: Record<string, Role> = {};
     for (const [k, v] of Object.entries(body.overrides ?? {})) {

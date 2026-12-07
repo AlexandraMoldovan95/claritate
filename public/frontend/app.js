@@ -108,7 +108,20 @@
     let data = null;
     try { data = await res.json(); } catch { /* răspuns ne-JSON */ }
     if (!res.ok) throw new Error((data && data.error) || `Eroare ${res.status}. Încearcă din nou.`);
+    if (data && data.id && data.editKey) rememberEditKey(data.id, data.editKey);   // doar răspunsul la upload o are
     return data;
+  }
+
+  // Cheia de editare: o primește doar browserul care a urcat fișierul. Linkul /d/… e pentru văzut;
+  // fără cheie, rolurile coloanelor nu se pot schimba (serverul răspunde 403).
+  const EDIT_KEY_PREFIX = "claritate-edit:";
+  const memoryKeys = {};   // rezervă, când browserul nu permite stocarea
+  function rememberEditKey(id, key) {
+    try { localStorage.setItem(EDIT_KEY_PREFIX + id, key); } catch { /* fără stocare: rolurile se pot schimba doar până la reîncărcare */ }
+    memoryKeys[id] = key;
+  }
+  function editKeyFor(id) {
+    try { return localStorage.getItem(EDIT_KEY_PREFIX + id) || memoryKeys[id] || null; } catch { return memoryKeys[id] || null; }
   }
 
   const statusLine = $("#uploadStatus");
@@ -212,8 +225,9 @@
       box.append(el("p", { class: "note-line" }, [`Am sărit peste ${m.preamble.length} ${m.preamble.length === 1 ? "rând" : "rânduri"} de text de deasupra tabelului: `, el("em", { text: m.preamble.slice(0, 2).join(" · ") })]));
     }
     const tbody = el("tbody");
+    const canEdit = !!editKeyFor(state.id);
     for (const c of a.columns) {
-      const sel = el("select", { "aria-label": `Rolul coloanei ${c.name}`, onchange: (e) => changeRole(c.index, e.target.value) },
+      const sel = el("select", { "aria-label": `Rolul coloanei ${c.name}`, disabled: !canEdit, onchange: (e) => changeRole(c.index, e.target.value) },
         ROLE_OPTIONS.map(([v, l]) => el("option", { value: v, selected: v === c.role }, l)));
       tbody.append(el("tr", {}, [
         el("td", {}, [el("div", { class: "col-name", text: c.name }), el("div", { class: "samples", text: c.samples.slice(0, 3).join(" · ") })]),
@@ -225,7 +239,9 @@
       el("thead", {}, el("tr", {}, [el("th", { text: "Coloană" }), el("th", { text: "Rol" }), el("th", { text: "Detectat" })])),
       tbody,
     ]));
-    box.append(el("p", { class: "note-line", text: "Dacă un rol e greșit, schimbă-l și dashboard-urile se recalculează imediat." }));
+    box.append(el("p", { class: "note-line", text: canEdit
+      ? "Dacă un rol e greșit, schimbă-l și dashboard-urile se recalculează imediat."
+      : "Rolurile le poate schimba doar cine a urcat fișierul, din browserul în care l-a urcat. Tu vezi dashboard-ul așa cum l-a lăsat." }));
   }
 
   async function changeRole(index, role) {
@@ -233,7 +249,7 @@
     for (const c of state.analysis.columns) if (c.detectedBy === "manual") overrides[c.index] = c.role;
     overrides[index] = role;
     try {
-      const data = await api(`/api/set-roles?id=${encodeURIComponent(state.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ overrides }) });
+      const data = await api(`/api/set-roles?id=${encodeURIComponent(state.id)}`, { method: "POST", headers: { "content-type": "application/json", "x-edit-key": editKeyFor(state.id) || "" }, body: JSON.stringify({ overrides }) });
       const wasOpen = $("#structureCard").open;
       show(data, false);
       $("#structureCard").open = wasOpen;

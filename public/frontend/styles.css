@@ -277,6 +277,8 @@ details.fold > summary h2 { margin: 0; }
   background: var(--surface); font-size: .85rem;
 }
 .roles select:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-color: var(--primary); }
+/* blocat pentru cine are doar linkul (fără cheia de editare): fundal gri, chenar decorativ, fără săgeată */
+.roles select:disabled { background: var(--surface-2); border-color: var(--border); color: var(--text-2); opacity: 1; cursor: not-allowed; appearance: none; }
 .by-tag { display: inline-block; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
 .by-tag.manual { background: var(--primary-50); color: var(--primary-700); }
 @media (max-width: 639px) {
