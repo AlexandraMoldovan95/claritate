@@ -90,6 +90,26 @@ assert(csvAsk.status === 200 && !head.split(";").includes(client.name), `CSV-ul 
 const cmpHide = await (await app.request(`/api/compare?a=${id}&b=${up2.id}`, json({ views: { [id]: { hide: [client.index] } } }))).json() as { compare: { matches: { a: string }[] } };
 assert(cmpHide.compare.matches.some((m) => m.a === client.name), "comparația folosește doar rolurile: o coloană ascunsă pe dashboard rămâne în comparație");
 
+// 6b. un rând scos de om dintr-un ID dublu (CMD-400003, liniile 8 și 51): doar pentru el, peste tot
+type X = { analysis: { view: { excluded: number[]; total: number }; report: { conflicts: { id: string; rows: { line: number; raw: string[] }[] }[] };
+  dashboards: { top: { conflicts: unknown[] }; delivered: { byCurrency: { currency: string; total: number }[] } } } };
+const b2b = readFileSync(new URL("../public/examples/vanzari_enterprise_b2b_2026.csv", import.meta.url), "utf8");
+const up4 = await (await app.request("/api/upload", json({ filename: "b2b.csv", text: b2b }))).json() as { id: string } & X;
+const ronOf = (x: X) => x.analysis.dashboards.delivered.byCurrency.find((c) => c.currency === "RON")!.total;
+const cx = up4.analysis.report.conflicts.find((c) => c.id === "CMD-400003")!;
+assert(cx.rows.map((r) => r.line).join() === "8,51" && cx.rows[1].raw.includes("3.766,27"), "upload-ul trimite rândurile ID-ului dublu, cu valorile exact ca în fișier");
+const ex = await (await app.request(`/api/view?id=${up4.id}`, json({ view: { exclude: [51] } }))).json() as X;
+assert(ex.analysis.view.excluded.join() === "51" && ex.analysis.view.total === 68 && ronOf(ex) === 83969.24 && ex.analysis.dashboards.top.conflicts.length === 0,
+  "cu linia 51 scoasă: 68 de comenzi, livrat RON 83.969,24, fără avertisment");
+const exOther = await (await app.request(`/api/view?id=${up4.id}`)).json() as X;
+assert(exOther.analysis.view.excluded.length === 0 && ronOf(exOther) === 95268.05, "altcineva (GET) vede toate rândurile: nimic salvat pe server");
+const exAsk = await (await app.request(`/api/ask?id=${up4.id}`, json({ question: "Câte comenzi sunt?", view: { exclude: [51] } }))).json() as { answer: { matched: number } };
+assert(exAsk.answer.matched === 68, `și întrebările lucrează fără rândul scos (${exAsk.answer.matched} comenzi)`);
+const exRep = await (await app.request(`/api/report?id=${up4.id}`, json({ view: { exclude: [51] } }))).json() as { orders: number };
+assert(exRep.orders === 68, "la fel raportul");
+const exAll = await (await app.request(`/api/view?id=${up4.id}`, json({ view: { exclude: [8, 51] } }))).json() as X;
+assert(exAll.analysis.view.excluded.length === 0 && exAll.analysis.view.total === 69, "toate rândurile aceluiași ID nu se pot scoate: rămân toate");
+
 // 7. ce nu e valid se ignoră, nu strică nimic
 const junk = await app.request(`/api/view?id=${id}`, json({ view: { roles: { "x": "date", [client.index]: "admin" }, hide: ["1", -3, 99999] } }));
 const j = await junk.json() as A;

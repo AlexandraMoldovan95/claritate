@@ -25,13 +25,25 @@ export interface CleanRecord {
 
 export interface RemovedRow { line: number; reason: "gol" | "total" | "duplicat"; preview: string }
 
+/** Un rând al unui ID duplicat cu conținut diferit: exact cum e în fișier și cum l-a citit aplicația,
+ *  ca omul să-l poată verifica în pagină (fără Excel) și să aleagă ce păstrează. */
+export interface ConflictRow {
+  line: number;
+  raw: string[];             // celulele exact ca în fișier, în ordinea coloanelor
+  status: string | null;
+  currency: string;
+  value: number | null;
+  date: string | null;
+}
+
 export interface CleanReport {
   linesAfterHeader: number;
   empty: number;
   totals: number;
   duplicates: number;
   kept: number;
-  conflicts: { id: string; lines: number[] }[];
+  /** rows: rândurile, pentru primele MAX_CONFLICTS_SHOWN ID-uri (câte cel mult MAX_CONFLICT_ROWS); restul, doar liniile */
+  conflicts: { id: string; lines: number[]; rows: ConflictRow[] }[];
   noValue: number;              // rânduri păstrate, dar fără valoare numerică
   invalidDates: number;
   repairedNumbers: number;      // „1.841,86” → 1841.86 etc.
@@ -216,13 +228,23 @@ function dedupe(records: CleanRecord[], report: CleanReport): CleanRecord[] {
       r.conflict = true;
       const existing = report.conflicts.find((c) => textKey(c.id) === key);
       if (existing) existing.lines.push(r.line);
-      else report.conflicts.push({ id: r.id, lines: [...prev.map((p) => p.line), r.line] });
+      else report.conflicts.push({ id: r.id, lines: [...prev.map((p) => p.line), r.line], rows: [] });
     }
     prev.push(r);
     byId.set(key, prev);
     out.push(r);
   }
+  // rândurile fiecărui ID duplicat, pentru pagină (cu o limită, ca un fișier foarte murdar să nu umfle răspunsul)
+  const byLine = new Map(out.map((r) => [r.line, r]));
+  report.conflicts.forEach((c, i) => {
+    if (i >= MAX_CONFLICTS_SHOWN) return;
+    c.rows = c.lines.slice(0, MAX_CONFLICT_ROWS).map((l) => byLine.get(l)).filter((r): r is CleanRecord => !!r)
+      .map((r) => ({ line: r.line, raw: r.raw, status: r.status, currency: r.currency, value: r.value, date: r.date }));
+  });
   return out;
 }
+
+export const MAX_CONFLICTS_SHOWN = 50;
+export const MAX_CONFLICT_ROWS = 10;
 
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;

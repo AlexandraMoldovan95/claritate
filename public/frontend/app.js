@@ -138,15 +138,19 @@
   };
   const rolesKey = (id) => `claritate-roles:${id}`;          // rolurile corectate, pe fiecare fișier
   const hiddenColsKey = (id) => `claritate-hidden-cols:${id}`; // coloanele ascunse, pe fiecare fișier
+  const excludeKey = (id) => `claritate-exclude:${id}`;      // rândurile scoase dintr-un ID duplicat, pe fiecare fișier
   const myRoles = (id) => prefs.get(rolesKey(id), {});
   const myHiddenCols = (id) => prefs.get(hiddenColsKey(id), []);
+  const myExcluded = (id) => prefs.get(excludeKey(id), []);
+  /** „8”, „8 și 51”, „8, 12 și 51” */
+  const andList = (xs) => xs.length > 1 ? `${xs.slice(0, -1).join(", ")} și ${xs[xs.length - 1]}` : xs.join("");
   const hiddenTabs = () => prefs.get("claritate-hidden-tabs", []);     // pe toate fișierele
   const hiddenCards = () => prefs.get("claritate-hidden-cards", []);   // pe toate fișierele
   // Filtrele nu se salvează nicăieri: la redeschidere pornești de la tot fișierul, ca să nu uiți că ai filtrat.
   const NO_FILTERS = () => ({ from: null, to: null, status: null, cats: {} });
   /** Ce pleacă la server odată cu o cerere, ca să calculeze pe alegerile omului. */
   const myDash = () => prefs.get("claritate-view", {});   // indicatorul, topul, ordinea: pe tot dispozitivul
-  const viewFor = (id) => ({ roles: myRoles(id), hide: myHiddenCols(id), ...myDash(), ...(id === state.id ? { filters: state.filters } : {}) });
+  const viewFor = (id) => ({ roles: myRoles(id), hide: myHiddenCols(id), exclude: myExcluded(id), ...myDash(), ...(id === state.id ? { filters: state.filters } : {}) });
 
   const statusLine = $("#uploadStatus");
   function setStatus(text, kind) {
@@ -199,6 +203,7 @@
     }
   }
   let viewSeq = 0;   // numai răspunsul la ultima cerere se desenează (două alegeri rapide pot sosi invers)
+  let filtersOpen = false;   // panoul „Filtre și afișare”: închis la început, rămâne cum l-a lăsat omul (nesalvat)
 
   /** Recalculează dashboard-ul pe alegerile de acum, fără să sară la începutul paginii.
    *  Focusul rămâne pe controlul folosit (redesenat), ca la tastatură să nu pornești iar de sus. */
@@ -258,7 +263,8 @@
     $("#fileTitle").replaceChildren(...a.meta.filename.split(/(?<=[_.\-])/).flatMap((part, i) => i ? [document.createElement("wbr"), part] : [part]));
     $("#fileTitle").setAttribute("tabindex", "-1");
     const period = s.period ? ` · ${dateRo(s.period.from)} – ${dateRo(s.period.to)}` : "";
-    $("#fileMeta").textContent = `${nf0.format(a.meta.rows)} ${a.meta.rows === 1 ? "rând valid" : "rânduri valide"} · ${a.meta.columns} coloane${period}`;
+    const nEx = ((a.view || {}).excluded || []).length;   // rânduri scoase de om dintr-un ID duplicat
+    $("#fileMeta").textContent = `${nf0.format(a.meta.rows)} ${a.meta.rows === 1 ? "rând valid" : "rânduri valide"}${nEx ? ` (${nEx === 1 ? "unul scos" : `${nEx} scoase`} de tine)` : ""} · ${a.meta.columns} coloane${period}`;
     renderStructure();
     renderCleaning();
     renderCurrencies();
@@ -355,21 +361,106 @@
     if (r.repairedNumbers) items.push(li("num", r.repairedNumbers, "sume/prețuri citite din format text (ex. „1.841,86”)"));
     if (!items.length) items.push(li("check", 0, "probleme găsite — fișierul era deja curat"));
     const box = $("#cleaning");
+    // tabelele cu rândurile duplicate deschise de om rămân deschise după o recalculare
+    const openIds = new Set([...box.querySelectorAll("details.conflict-rows[open]")].map((d) => d.dataset.id));
     box.replaceChildren(el("ul", { class: "clean-list" }, items));
 
+    // ID-urile duplicate cu conținut diferit: rândurile, ce diferă și alegerea omului (conflictBox)
+    r.conflicts.forEach((c, i) => box.append(conflictBox(c, i, openIds)));
     const warns = [];
-    for (const c of r.conflicts) warns.push(`ID-ul „${c.id}” apare de ${c.lines.length} ori cu conținut diferit (liniile ${c.lines.join(", ")}). Am păstrat toate rândurile, pentru că nu știm care e cel corect.`);
     if (r.noValue) warns.push(`${r.noValue} ${r.noValue === 1 ? "rând nu are" : "rânduri nu au"} o valoare numerică. Au rămas în numărători, dar nu intră în sume.`);
     if (r.invalidDates) warns.push(`${r.invalidDates} ${r.invalidDates === 1 ? "dată nu a putut fi citită" : "date nu au putut fi citite"}. Rândurile rămân, dar nu apar în graficele pe lună.`);
     if (r.unknownStatuses.length) warns.push(`Statusuri pe care nu le-am recunoscut, păstrate ca atare: ${r.unknownStatuses.slice(0, 5).join(", ")}.`);
     if (r.noIdColumn) warns.push("Fișierul nu are o coloană de ID, deci duplicatele nu pot fi verificate.");
     for (const w of warns) box.append(el("div", { class: "warn-box" }, [el("span", { html: ICON.warn, "aria-hidden": "true" }), el("span", { text: w })]));
+    // secțiunea pornește închisă: avertismentele se văd în rezumat, ca să nu treacă neobservate
+    const nWarn = r.conflicts.length + warns.length;
+    if (nWarn) $("#cleanSub").textContent += ` ${nWarn === 1 ? "Un avertisment" : `${nWarn} avertismente`}: deschide pentru detalii.`;
+    const nEx = ((state.analysis.view || {}).excluded || []).length;
+    if (nEx) $("#cleanSub").textContent += ` Ai scos ${nEx === 1 ? "un rând" : `${nEx} rânduri`} din calcul (doar în acest browser).`;
     if (removedTotal && r.removed.length) {
       box.append(el("details", { class: "table-view" }, [
         el("summary", { text: "Vezi rândurile eliminate" }),
         tableView(["Linia", "Motiv", "Conținut"], r.removed.map((x) => [x.line, x.reason, x.preview]), [0]),
       ]));
     }
+  }
+
+  /** Un ID duplicat cu conținut diferit, ca omul să-l poată verifica fără să deschidă fișierul:
+   *  ce diferă (cu o îndrumare), rândurile exact ca în fișier lângă cum le-a citit aplicația, și
+   *  alegerea lui (le păstrează pe toate sau scoate unul), ținută doar în acest browser. */
+  function conflictBox(c, i, openIds) {
+    const a = state.analysis;
+    const excluded = c.lines.filter((l) => ((a.view || {}).excluded || []).includes(l));
+    const cols = a.columns.filter((col) => !col.hidden);   // coloanele ascunse de om lipsesc și aici
+    const rows = c.rows || [];
+    const norm = (s) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+    const differs = rows.length > 1 ? cols.filter((col) => new Set(rows.map((x) => norm(x.raw[col.index]))).size > 1) : [];
+    const custCol = cols.find((col) => col.name === a.meta.customerColumn);
+    const head = excluded.length
+      ? `ID-ul ${c.id}: ai scos ${excluded.length === 1 ? "linia" : "liniile"} ${andList(excluded.map(String))} din calcul (doar în acest browser). Cifrele de peste tot sunt calculate fără ${excluded.length === 1 ? "ea" : "ele"}.`
+      : `ID-ul ${c.id} apare pe ${c.lines.length} rânduri cu conținut diferit (liniile ${andList(c.lines.map(String))}). Le-am păstrat pe toate, pentru că nu știm care e cel corect.`;
+    // îndrumarea: multe diferențe (sau alt client) = comenzi diferite cu același număr; puține = aceeași comandă, modificată
+    let hint = null;
+    if (differs.length) {
+      const names = andList(differs.map((col) => `„${col.name}”`));
+      hint = differs.length >= 3 || (custCol && differs.includes(custCol))
+        ? `Diferă la ${names}: arată ca ${rows.length === 2 ? "două comenzi diferite" : "comenzi diferite"} cărora li s-a dat din greșeală același număr. Atunci cifrele sunt corecte și le poți păstra pe toate.`
+        : `Diferă doar la ${names}: arată ca aceeași comandă, scrisă de mai multe ori cu o modificare. Probabil un rând e în plus: alege mai jos pe care îl scoți.`;
+    }
+    const readOf = (x) => [a.meta.hasStatus ? (x.status || "fără status") : null, x.value === null ? "fără valoare" : money(x.value, x.currency), x.date ? dateRo(x.date) : null].filter(Boolean).join(" · ");
+    const labelOf = (x) => [custCol ? String(x.raw[custCol.index] ?? "").trim() : null, x.value === null ? null : money(x.value, x.currency)].filter(Boolean).join(", ");
+    const table = rows.length ? el("details", { class: "table-view conflict-rows", "data-id": c.id, open: openIds.has(c.id) }, [
+      el("summary", { text: `Vezi ${rows.length === 2 ? "cele două rânduri" : `cele ${rows.length} rânduri`}, exact ca în fișier` }),
+      el("div", { class: "table-scroll" }, el("table", { class: "data" }, [
+        el("thead", {}, el("tr", {}, [
+          el("th", { class: "num", scope: "col", text: "Linia" }),
+          ...cols.map((col) => el("th", { class: differs.includes(col) ? "diff" : "", scope: "col", text: col.name })),
+          el("th", { scope: "col", text: "Cum le-a citit aplicația" }),
+        ])),
+        el("tbody", {}, rows.map((x) => el("tr", { class: excluded.includes(x.line) ? "is-excluded" : "" }, [
+          el("td", { class: "num", text: String(x.line) }),
+          ...cols.map((col) => el("td", { class: differs.includes(col) ? "diff" : "", text: x.raw[col.index] ?? "" })),
+          el("td", { text: readOf(x) + (excluded.includes(x.line) ? " · scos de tine" : "") }),
+        ]))),
+      ])),
+      el("p", { class: "note-line small", text: `Valorile sunt exact cum sunt în fișier (linia = rândul din fișier).${differs.length ? " Evidențiat: coloanele în care rândurile diferă." : ""}` }),
+    ]) : null;
+    const name = `cx-${i}`;
+    const radio = (id, checked, label, onChange) => el("div", { class: "radio-row" }, [
+      el("input", { type: "radio", id, name, checked, onchange: onChange }),
+      el("label", { for: id, text: label }),
+    ]);
+    const choice = rows.length > 1 ? el("fieldset", { class: "conflict-choice" }, [
+      el("legend", { text: "Ce faci cu ele?" }),
+      radio(`${name}-all`, !excluded.length, "Le păstrez pe toate", () => setConflictExcluded(c, null)),
+      ...rows.map((x) => radio(`${name}-${x.line}`, excluded[0] === x.line, `Scot linia ${x.line}${labelOf(x) ? ` (${labelOf(x)})` : ""}`, () => setConflictExcluded(c, x.line))),
+      el("p", { class: "note-line small", text: "Se ține minte doar în acest browser. Cine deschide linkul vede tot fișierul." }),
+    ]) : null;
+    return el("div", { class: "warn-box conflict-box", id: `conflict-${i}`, tabindex: "-1" }, [
+      el("span", { html: ICON.warn, "aria-hidden": "true" }),
+      el("div", { class: "conflict-body" }, [el("p", { text: head }), hint ? el("p", { text: hint }) : null, table, choice]),
+    ]);
+  }
+
+  /** Alegerea pentru un ID duplicat: null = le păstrează pe toate; altfel linia scoasă (una pe ID). */
+  function setConflictExcluded(c, line) {
+    const id = state.id;
+    const next = [...myExcluded(id).filter((l) => !c.lines.includes(l)), ...(line ? [line] : [])];
+    if (next.length) prefs.set(excludeKey(id), next); else prefs.remove(excludeKey(id));
+    refreshView();   // focusul rămâne pe butonul ales (același id după redesenare)
+  }
+
+  /** Din avertismentul de la „Top clienți”: deschide „Ce am curățat” la primul ID duplicat. */
+  function showConflicts(id) {
+    const i = Math.max(0, state.analysis.report.conflicts.findIndex((c) => c.id === id));
+    $("#cleanCard").open = true;
+    const target = document.getElementById(`conflict-${i}`);
+    if (!target) return;
+    const rows = target.querySelector("details.conflict-rows");
+    if (rows) rows.open = true;
+    target.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    target.focus({ preventScroll: true });
   }
 
   function renderCurrencies() {
@@ -500,9 +591,9 @@
   }
 
   function renderFilters() {
-    const bar = $("#filterBar"), sum = $("#filterSummary");
+    const bar = $("#filterBar"), sum = $("#filterSummary"), toggle = $("#filterToggle");
     const v = state.analysis.view;
-    if (!v) { bar.hidden = true; sum.replaceChildren(); sum.classList.add("is-empty"); return; }
+    if (!v) { bar.hidden = true; toggle.hidden = true; sum.replaceChildren(); sum.classList.add("is-empty"); return; }
     const f = state.filters, o = v.options;
     const pick = (id, label, value, options, allLabel, onChange) => {
       const sel = el("select", { id, onchange: (e) => onChange(e.target.value || null) }, [
@@ -539,7 +630,14 @@
       pick("v-order", "Ordine", dv.order, [["desc", "Cei mai mari întâi"], ["asc", "Cei mai mici întâi"]], null, (x) => setDash({ order: x })),
     ];
     const customDash = dv.measure !== "delivered" || dv.top !== 10 || dv.order !== "desc";
-    bar.hidden = false;
+    // butonul arată câte alegeri diferă de început (filtre active + afișarea schimbată), și cu panoul închis
+    const vf = v.filters || {};
+    const nChanged = ["from", "to", "status"].filter((k) => vf[k]).length + Object.keys(vf.cats || {}).length + (customDash ? 1 : 0);
+    toggle.hidden = false;
+    toggle.setAttribute("aria-expanded", String(filtersOpen));
+    $("#filterCount").textContent = nChanged ? String(nChanged) : "";
+    $("#filterCount").hidden = !nChanged;
+    bar.hidden = !filtersOpen;
     bar.replaceChildren(
       fields.length ? el("div", { class: "filter-group" }, [
         el("div", { class: "filter-head" }, [
@@ -965,9 +1063,24 @@
     if (!x.customers && !x.products) { panel.append(emptyState("Nu am găsit coloane de tip categorie (client, produs…). Poți marca una din „Ce am înțeles din fișier”.")); return; }
     const conflictNames = new Set(x.conflicts.flatMap((c) => c.names));
     if (x.conflicts.length) {
+      // Un ID pe rânduri diferite e de obicei un număr dat de două ori din greșeală (comenzile sunt reale),
+      // nu o comandă dublată; deci textul spune ambele cazuri și duce la rânduri, în „Ce am curățat”.
+      const linesOf = (id) => (state.analysis.report.conflicts.find((c) => c.id === id) || {}).lines || [];
+      const where = (c) => { const ls = linesOf(c.id); return ls.length ? `${ls.length === 1 ? "linia" : "liniile"} ${andList(ls.map(String))}` : ""; };
+      const one = x.conflicts.length === 1, n = conflictNames.size;
+      const ids = one
+        ? `ID-ul ${x.conflicts[0].id} apare pe mai multe rânduri cu conținut diferit${where(x.conflicts[0]) ? ` (${where(x.conflicts[0])})` : ""}.`
+        : `ID-urile ${andList(x.conflicts.map((c) => c.id))} apar pe mai multe rânduri cu conținut diferit (${x.conflicts.map((c) => `${c.id}: ${where(c) || "—"}`).join("; ")}).`;
+      const who = n ? ` Dacă unul dintre rânduri e o greșeală, ${andList([...conflictNames])} ${n === 1 ? "poate avea o valoare prea mare" : "pot avea valori prea mari"} (${n === 1 ? "marcat" : "marcați"} cu ⚠).` : "";
       panel.append(el("div", { class: "warn-box", style: "margin:0 0 16px" }, [el("span", { html: ICON.warn, "aria-hidden": "true" }),
-        el("span", { text: `Atenție: ${x.conflicts.map((c) => `ID-ul ${c.id}`).join(", ")} apare de mai multe ori cu conținut diferit. Rândurile au fost păstrate, deci ${[...conflictNames].join(", ")} ${conflictNames.size === 1 ? "poate avea" : "pot avea"} valori umflate. Sunt marcate cu ⚠.` })]));
+        el("div", { class: "conflict-body" }, [
+          el("p", { text: `Atenție: ${ids} Le-am păstrat pe toate. Dacă sunt comenzi diferite cărora li s-a dat din greșeală același număr, cifrele sunt corecte.${who}` }),
+          el("button", { type: "button", class: "btn btn-secondary", onclick: () => showConflicts(x.conflicts[0].id) }, `Vezi ${one ? "rândurile" : "rândurile duplicate"} și alege ce păstrezi`),
+        ])]));
     }
+    // un ID duplicat lămurit de om (a scos un rând) nu mai are avertisment; spunem doar că l-a scos
+    const exLines = ((state.analysis.view || {}).excluded || []);
+    if (exLines.length) panel.append(el("p", { class: "note-line hidden-note", text: `Fără ${exLines.length === 1 ? "linia" : "liniile"} ${andList(exLines.map(String))}, ${exLines.length === 1 ? "scoasă" : "scoase"} de tine dintr-un ID duplicat (doar în acest browser). Schimbi din „Ce am curățat”.` }));
     const grid = el("div", { class: "grid-2" });
     const mk = (id, title, items) => chartCard(id, topTitle(title), null, ["bars", "table"],
       () => hbars(items.map((i) => ({ ...i, flag: conflictNames.has(i.name) ? "conține un ID duplicat cu conținut diferit" : null })), cur, { share: true, fmt: fmtWhat(w, cur) }),
@@ -1200,6 +1313,7 @@
       el("h1", { text: m.filename }),
       el("p", { class: "report-meta", text: `Perioada: ${period} · Sume în ${curLabel(cur)} · Generat pe ${dateRo(today.toISOString().slice(0, 10))} cu Claritate` }),
       state.analysis.view && state.analysis.view.active ? el("p", { class: "report-meta", text: `Filtre: ${filterText(state.analysis.view.filters)} (${nf0.format(state.analysis.view.orders)} din ${nComenzi(state.analysis.view.total)})` }) : null,
+      state.analysis.view && (state.analysis.view.excluded || []).length ? el("p", { class: "report-meta", text: `Fără ${state.analysis.view.excluded.length === 1 ? "linia" : "liniile"} ${andList(state.analysis.view.excluded.map(String))} din fișier (dintr-un ID duplicat cu conținut diferit, scoase la verificare).` }) : null,
     ]));
 
     // 1. cifre cheie + grafic pe luni
@@ -1538,6 +1652,7 @@
       }
       const fv = state.analysis.view;
       if (fv && fv.active) out.append(el("p", { class: "note-line", text: `Calculat doar pe datele filtrate: ${filterText(fv.filters)}.` }));
+      if (fv && fv.excluded && fv.excluded.length) out.append(el("p", { class: "note-line", text: `Fără ${fv.excluded.length === 1 ? "linia" : "liniile"} ${andList(fv.excluded.map(String))}, ${fv.excluded.length === 1 ? "scoasă" : "scoase"} de tine dintr-un ID duplicat.` }));
       out.append(el("p", { class: "answer-plan" }, [
         "Am calculat: ", el("code", { text: a.planText }), ` · ${nf0.format(a.matched)} rânduri folosite · plan ales de `,
         el("span", { class: `pill ${res.source === "model" ? "info" : "good"}`, text: res.source === "model" ? "model AI" : "reguli fixe, fără AI" }),
@@ -1647,6 +1762,12 @@
     const label = $("#cmpCopy span"), url = `${location.origin}/c/${cmp.a}/${cmp.b}`;
     try { await navigator.clipboard.writeText(url); label.textContent = "Link copiat"; } catch { label.textContent = url; }
     setTimeout(() => { label.textContent = "Copiază linkul"; }, 2500);
+  });
+  // „Filtre și afișare”: deschide sau închide panoul de sub butoane (în pagină, nu peste conținut)
+  $("#filterToggle").addEventListener("click", () => {
+    filtersOpen = !filtersOpen;
+    $("#filterToggle").setAttribute("aria-expanded", String(filtersOpen));
+    $("#filterBar").hidden = !filtersOpen;
   });
   // „Personalizează” se închide la un click în afara lui și la Escape (focusul revine pe buton)
   // composedPath: drumul de la începutul click-ului; butoanele din panou se redesenează (și ies din pagină)

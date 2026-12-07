@@ -40,7 +40,7 @@ A real example, `vanzari_2026.csv`: **145 rows** under the header → **129 vali
 | completely empty rows | removes them (**3**) |
 | `PARTIAL TOTAL` / `GRAND TOTAL` rows mixed in | removes them (**7**), otherwise they'd double the sums |
 | the same order twice | keeps one (**6** exact duplicates) |
-| the same ID with **different content** (e.g. `CMD-400003`) | **keeps both** and warns, since there's no way to know which is correct |
+| the same ID with **different content** (e.g. `CMD-400003`) | **keeps both** and warns, since there's no way to know which is correct; the rows are shown exactly as in the file, with the differing columns highlighted and a hint, and you can drop one (only in your browser, everything recalculates) |
 | amounts as text: `"1.841,86"`, `1,841.86`, `RON 2.500` | reads both **Romanian and English number formats** |
 | "Delta Foods SA", "DELTA FOODS SA", "delta foods sa " | **merges** them into a single customer |
 | `Livrata`, `LIVRATA`, `livrata`, ` Livrata` | normalizes to **4 statuses**: Delivered, In progress, Return, Cancelled |
@@ -140,7 +140,7 @@ deno.json                 `deno task test` (the 10 original tests)
 ```
 
 **Running locally (Vercel version):** no dev server wired up yet — `npm install` then `npx tsx scripts/smoke-test.ts` exercises the ported backend directly (upload, dashboard, ask, 404, 400); the `validate-*.ts` scripts exercise the template-agnostic parsing and Excel support the same way. A real local server would be `vercel dev` (Vercel CLI, after `vercel link`).
-**Tests:** `deno task test` runs the original 10 tests against `backend/core/*`, plus 2 added on 6 Dec 2026 (downloaded CSVs and the upload limit). They were re-run on 15 Nov 2026 (under Node, with a small `Deno.test` shim, since Deno isn't installed on the dev machine): **10/10 pass**. That re-run caught a real regression — the earlier total-row fix had replaced, instead of extended, the "row starts with TOTAL" check — now fixed. Since 25 Nov 2026 they also run in CI on every push (`.github/workflows/tests.yml`: `npm install`, then `deno test`).
+**Tests:** `deno task test` runs the original 10 tests against `backend/core/*`, plus 6 added in December 2026 (downloaded CSVs, the upload limit, personal column roles, filters, the display choices, and a row dropped from a duplicate ID): 16 in all. They were re-run on 15 Nov 2026 (under Node, with a small `Deno.test` shim, since Deno isn't installed on the dev machine): **10/10 pass**. That re-run caught a real regression — the earlier total-row fix had replaced, instead of extended, the "row starts with TOTAL" check — now fixed. Since 25 Nov 2026 they also run in CI on every push (`.github/workflows/tests.yml`: `npm install`, then `deno test`).
 
 ## Next steps (deliberately out of scope for now)
 

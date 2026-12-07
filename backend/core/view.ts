@@ -5,6 +5,7 @@
 
 import { analyze, type Analysis } from "./analyze.js";
 import type { CleanRecord } from "./clean.js";
+import { textKey } from "./normalize.js";
 import { buildDashboards, DEFAULT_DASH, MEASURE_IDS, type DashOptions, type Measure } from "./aggregate.js";
 import { ROLE_LABELS, type Role } from "./detect.js";
 
@@ -21,10 +22,14 @@ export interface ViewOptions {
   filters: Filters;
   /** indicatorul (ce se adună), câte rânduri au clasamentele (5/10/20) și ordinea lor */
   dash: DashOptions;
+  /** liniile scoase de om din calcul. Contează doar rândurile unui ID duplicat cu conținut diferit,
+   *  și niciodată toate rândurile aceluiași ID (măcar unul rămâne). Ținute în browserul lui, pe fișier. */
+  exclude: number[];
 }
 
 export const NO_FILTERS: Filters = { from: null, to: null, status: null, cats: {} };
-export const DEFAULT_VIEW: ViewOptions = { roles: {}, hide: [], filters: NO_FILTERS, dash: DEFAULT_DASH };
+export const DEFAULT_VIEW: ViewOptions = { roles: {}, hide: [], filters: NO_FILTERS, dash: DEFAULT_DASH, exclude: [] };
+const MAX_EXCLUDE = 500;
 const TOPS = [5, 10, 20];
 
 /** Ce primește pagina ca să-și facă filtrele, și ce s-a aplicat. */
@@ -34,6 +39,7 @@ export interface ViewInfo {
   active: boolean;
   orders: number; total: number;    // câte comenzi au rămas după filtre, din câte
   noDate: number;                   // comenzi fără dată, lăsate pe dinafară de filtrul de perioadă
+  excluded: number[];               // liniile scoase de om care chiar s-au aplicat (vezi ViewOptions.exclude)
   options: {
     months: string[];
     statuses: string[];
@@ -63,7 +69,31 @@ export function parseView(raw: unknown): ViewOptions {
   const measure = typeof v.measure === "string" && (MEASURE_IDS as string[]).includes(v.measure) ? v.measure as Measure : DEFAULT_DASH.measure;
   const top = typeof v.top === "number" && TOPS.includes(v.top) ? v.top : DEFAULT_DASH.top;
   const order = v.order === "asc" ? "asc" : "desc";
-  return { roles, hide, filters: parseFilters(v.filters), dash: { measure, top, order } };
+  const exclude = Array.isArray(v.exclude)
+    ? [...new Set(v.exclude.filter((n): n is number => Number.isInteger(n) && n > 0 && n <= 10_000_000))].slice(0, MAX_EXCLUDE)
+    : [];
+  return { roles, hide, filters: parseFilters(v.filters), dash: { measure, top, order }, exclude };
+}
+
+/** Scoate liniile alese de om, doar dintre rândurile unui ID duplicat cu conținut diferit, și niciodată
+ *  toate rândurile aceluiași ID. Unde a rămas un singur rând, ID-ul nu mai e un conflict (fără ⚠). */
+export function applyExclusions(records: CleanRecord[], exclude: number[]): { records: CleanRecord[]; excluded: number[] } {
+  if (!exclude.length) return { records, excluded: [] };
+  const want = new Set(exclude);
+  const groups = new Map<string, CleanRecord[]>();
+  for (const r of records) {
+    if (!r.conflict || !r.id) continue;
+    const k = textKey(r.id);
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const drop = new Set<number>();
+  for (const rows of groups.values()) {
+    const out = rows.filter((r) => want.has(r.line));
+    if (!out.length || out.length === rows.length) continue;   // nimic ales, sau toate: rămân toate
+    for (const r of out) drop.add(r.line);
+    if (rows.length - out.length === 1) for (const r of rows) r.conflict = false;
+  }
+  return { records: records.filter((r) => !drop.has(r.line)), excluded: [...drop].sort((x, y) => x - y) };
 }
 
 function parseFilters(raw: unknown): Filters {
@@ -143,7 +173,9 @@ export function analyzeView(raw: string, filename: string, stored: Record<string
   // filtrele: dashboard-urile, pivotul, raportul și întrebările lucrează doar pe rândurile rămase.
   // Structura fișierului și raportul de curățare rămân despre tot fișierul.
   const a = res.analysis;
-  const all = res.records;
+  // rândurile scoase de om (dintr-un ID duplicat) lipsesc din tot ce vede el, înainte de filtre
+  const ex = applyExclusions(res.records, view.exclude ?? []);
+  const all = ex.records;
   const f = applyFilters(a, all, view.filters);
   const active = f.records.length !== all.length || !!(f.filters.from || f.filters.to || f.filters.status || Object.keys(f.filters.cats).length);
   // fără valori în fișier, indicatorii de bani nu au sens: rămâne numărul de comenzi
@@ -153,12 +185,12 @@ export function analyzeView(raw: string, filename: string, stored: Record<string
   const m = view.dash.measure;
   const dash: DashOptions = (!a.meta.hasValue && (m === "delivered" || m === "value")) || (!hasQty && m === "qty") ? { ...view.dash, measure: "count" } : view.dash;
   const custom = dash.measure !== DEFAULT_DASH.measure || dash.top !== DEFAULT_DASH.top || dash.order !== DEFAULT_DASH.order;
-  if (active || custom) {
+  if (active || custom || ex.excluded.length) {
     a.dashboards = buildDashboards(f.records, {
       hasStatus: a.meta.hasStatus, hasDate: a.meta.hasDate,
       customer: a.meta.customerColumn ?? undefined, product: a.meta.productColumn ?? undefined,
     }, dash);
   }
-  a.view = { filters: f.filters, dash, active, orders: f.records.length, total: all.length, noDate: f.noDate, options: filterOptions(a, all) };
+  a.view = { filters: f.filters, dash, active, orders: f.records.length, total: all.length, noDate: f.noDate, excluded: ex.excluded, options: filterOptions(a, all) };
   return { analysis: a, records: f.records };
 }

@@ -48,6 +48,40 @@ Deno.test("enterprise_b2b: ID dublu cu conținut diferit e păstrat și semnalat
   ]);
 });
 
+Deno.test("ID dublu: rândurile exact ca în fișier, iar omul poate scoate unul (doar pentru el)", async () => {
+  const csv = await load("vanzari_enterprise_b2b_2026.csv");
+  const all = analyzeView(csv, "b2b.csv", {}, DEFAULT_VIEW);
+  const c = all.analysis.report.conflicts.find((x) => x.id === "CMD-400003")!;
+  // rândurile 8 și 51, cu celulele exact cum sunt în fișier, și cum le-a citit aplicația
+  assertEquals(c.rows.map((r) => r.line), [8, 51]);
+  assertEquals(c.rows[0].raw, ["CMD-400003", "In curs", "Med Expert Clinic", "Abonament Platforma B2B", "2", "EUR", "75,19", "22.06.2026"]);
+  assertEquals(c.rows[1].raw.slice(1, 3), ["LIVRATA", "Vectra Industrial"]);
+  assertEquals([c.rows[1].status, c.rows[1].currency, c.rows[1].value, c.rows[1].date], ["Livrată", "RON", 11298.81, "2026-06-04"]);
+  assert(all.analysis.dashboards.top.conflicts.length === 1);
+
+  // scoate linia 51: venitul livrat în RON scade exact cu ea, comenzile 69 → 68, avertismentul dispare
+  const v51 = analyzeView(csv, "b2b.csv", {}, parseView({ exclude: [51] }));
+  assertEquals(v51.analysis.view!.excluded, [51]);
+  assertEquals([v51.analysis.view!.total, v51.records.length], [68, 68]);
+  assertEquals(byCur(v51.analysis.dashboards.delivered.byCurrency, "RON").total, 83969.24);   // 95.268,05 − 11.298,81
+  assertEquals(v51.analysis.dashboards.top.conflicts, []);
+  assert(!v51.analysis.dashboards.top.customers!.RON.some((x) => x.name === "Vectra Industrial"), "Vectra avea în RON doar linia 51");
+  assert(v51.analysis.report.conflicts.some((x) => x.id === "CMD-400003"), "raportul de curățare rămâne despre tot fișierul");
+  // scoate linia 8 (EUR, În curs): livratul nu se schimbă, comanda în curs dispare
+  const v8 = analyzeView(csv, "b2b.csv", {}, parseView({ exclude: [8] }));
+  assertEquals(byCur(v8.analysis.dashboards.delivered.byCurrency, "RON").total, 95268.05);
+  assertEquals(v8.analysis.dashboards.health.pending.EUR, 9375.46);   // 9.525,84 − 150,38 (2 × 75,19)
+
+  // nu se pot scoate toate rândurile aceluiași ID, nici un rând care nu e dintr-un ID dublu
+  const both = analyzeView(csv, "b2b.csv", {}, parseView({ exclude: [8, 51] }));
+  assertEquals([both.analysis.view!.excluded, both.records.length], [[], 69]);
+  const other = analyzeView(csv, "b2b.csv", {}, parseView({ exclude: [7, 9] }));
+  assertEquals([other.analysis.view!.excluded, other.records.length], [[], 69]);
+  // ce vine din pagină e verificat: doar numere întregi pozitive, fără dubluri
+  assertEquals(parseView({ exclude: ["8", -1, 1.5, 51, 51, null] }).exclude, [51]);
+  assertEquals(parseView({}).exclude, []);
+});
+
 Deno.test("toate cele 4 exemple se încarcă fără erori", async () => {
   for (const f of ["vanzari_2026.csv", "vanzari_distributie_2026.csv", "vanzari_enterprise_b2b_2026.csv", "vanzari_servicii_cloud_2026.csv"]) {
     const { analysis: a } = analyze(await load(f), f);
