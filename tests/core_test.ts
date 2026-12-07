@@ -221,3 +221,28 @@ Deno.test("filtrele: perioadă, status, client; cifrele se recalculează doar pe
   assertEquals(info.options.months.length, all.analysis.view!.options.months.length);
   assertEquals(info.options.columns.find((c) => c.name === "Client")!.values.length, 14);
 });
+
+Deno.test("indicatorul, topul și ordinea: număr de comenzi, cantitate, top 5 crescător", async () => {
+  const csv = await load("vanzari_2026.csv");
+  const def = analyzeView(csv, "v.csv", {}, DEFAULT_VIEW).analysis.dashboards;
+  // implicit: aceleași cifre ca analiza simplă
+  assertEquals(def.top.customers, analyze(csv, "v.csv").analysis.dashboards.top.customers);
+  assertEquals(def.view, { measure: "delivered", top: 10, order: "desc" });
+  // număr de comenzi, top 20: fiecare client numără toate comenzile lui în RON, oricare ar fi statusul
+  const cnt = analyzeView(csv, "v.csv", {}, parseView({ measure: "count", top: 20 })).analysis;
+  const ronOrders = analyze(csv, "v.csv").records.filter((r) => r.currency === "RON");
+  const ronTotal = cnt.dashboards.top.customers!.RON.reduce((s, c) => s + c.value, 0);
+  assertEquals(ronTotal, ronOrders.length);
+  // pe luni, numărul de comenzi = coloana „Comenzi” din aceeași lună
+  for (const m of byCur(cnt.dashboards.months.byCurrency, "RON").months) assertEquals(m.amount, m.orders);
+  // top 5 crescător: 5 rânduri, de la cel mai mic în sus
+  const asc = analyzeView(csv, "v.csv", {}, parseView({ measure: "count", top: 5, order: "asc" })).analysis.dashboards.top.customers!.RON;
+  assertEquals(asc.length, 5);
+  assert(asc.every((c, i) => i === 0 || asc[i - 1].value <= c.value), "ordonat crescător");
+  // cantitate: doar comenzile livrate, suma cantităților
+  const qty = analyzeView(csv, "v.csv", {}, parseView({ measure: "qty", top: 20 })).analysis.dashboards.top.products!.RON;
+  const delivered = ronOrders.filter((r) => r.status === "Livrată").reduce((s, r) => s + (r.quantity ?? 0), 0);
+  assertEquals(qty.reduce((s, p) => s + p.value, 0), delivered);
+  // valori nevalide: ignorate, rămân cele implicite
+  assertEquals(parseView({ measure: "profit", top: 7, order: "sideways" }).dash, { measure: "delivered", top: 10, order: "desc" });
+});

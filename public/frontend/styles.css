@@ -305,6 +305,7 @@ details.fold > summary h2 { margin: 0; }
   border-radius: var(--radius-card); box-shadow: var(--shadow); padding: 10px 14px 14px;
 }
 .filter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+.filter-group + .filter-group { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
 .filter-head .btn-link { min-height: 32px; font-size: .85rem; }
 .filter-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (min-width: 720px) { .filter-fields { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }

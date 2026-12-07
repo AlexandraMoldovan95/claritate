@@ -68,7 +68,15 @@ const cmpRes = await (await app.request(`/api/compare?a=${id}&b=${up2.id}`, json
 const allOrders = cmpRes.compare.kpis.find((k) => /toate/i.test(k.label));
 assert(!allOrders || allOrders.a === 129, `comparația ignoră filtrele dashboard-ului (${allOrders ? allOrders.label + ": " + allOrders.a : "fără rând „toate comenzile”"})`);
 
-// 5. ce nu e valid se ignoră, nu strică nimic
+// 5. indicatorul, topul și ordinea
+type D = { analysis: { dashboards: { view: { measure: string; top: number; order: string }; top: { customers: Record<string, { value: number }[]> } } } };
+const dv = await (await app.request(`/api/view?id=${id}`, json({ view: { measure: "count", top: 5, order: "asc" } }))).json() as D;
+const tc = dv.analysis.dashboards.top.customers.RON;
+assert(dv.analysis.dashboards.view.measure === "count" && tc.length === 5 && tc.every((c, i) => i === 0 || tc[i - 1].value <= c.value), "număr de comenzi, top 5, crescător: 5 rânduri, de la cel mai mic");
+const dd = await (await app.request(`/api/view?id=${id}`, json({ view: { measure: "profit", top: 99, order: "x" } }))).json() as D;
+assert(JSON.stringify(dd.analysis.dashboards.view) === JSON.stringify({ measure: "delivered", top: 10, order: "desc" }), "valori nevalide → indicatorul, topul și ordinea implicite");
+
+// 6. ce nu e valid se ignoră, nu strică nimic
 const junk = await app.request(`/api/view?id=${id}`, json({ view: { roles: { "x": "date", [client.index]: "admin" }, hide: ["1", -3, 99999] } }));
 const j = await junk.json() as A;
 assert(junk.status === 200 && j.analysis.meta.customerColumn === client.name && j.analysis.columns.every((c) => !c.hidden), "alegeri invalide: ignorate, dashboard-ul neschimbat");

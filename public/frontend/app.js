@@ -145,7 +145,8 @@
   // Filtrele nu se salvează nicăieri: la redeschidere pornești de la tot fișierul, ca să nu uiți că ai filtrat.
   const NO_FILTERS = () => ({ from: null, to: null, status: null, cats: {} });
   /** Ce pleacă la server odată cu o cerere, ca să calculeze pe alegerile omului. */
-  const viewFor = (id) => ({ roles: myRoles(id), hide: myHiddenCols(id), ...(id === state.id ? { filters: state.filters } : {}) });
+  const myDash = () => prefs.get("claritate-view", {});   // indicatorul, topul, ordinea: pe tot dispozitivul
+  const viewFor = (id) => ({ roles: myRoles(id), hide: myHiddenCols(id), ...myDash(), ...(id === state.id ? { filters: state.filters } : {}) });
 
   const statusLine = $("#uploadStatus");
   function setStatus(text, kind) {
@@ -455,6 +456,14 @@
 
   function clearFilters() { state.filters = NO_FILTERS(); refreshView(); }
 
+  /** Indicatorul, topul și ordinea: ținute minte pe dispozitiv, aplicate pe toate dashboard-urile și pe pivot. */
+  function setDash(patch) {
+    prefs.set("claritate-view", { ...myDash(), ...patch });
+    if (patch.measure && state.pivot) state.pivot = { ...state.pivot, measure: patch.measure };
+    refreshView();
+  }
+  function resetDash() { prefs.remove("claritate-view"); if (state.pivot) state.pivot = { ...state.pivot, measure: "delivered" }; refreshView(); }
+
   function filterText(f) {
     const parts = [];
     if (f.from && f.to) parts.push(f.from === f.to ? monthLong(f.from) : `${monthLong(f.from)} – ${monthLong(f.to)}`);
@@ -472,7 +481,7 @@
     const f = state.filters, o = v.options;
     const pick = (id, label, value, options, allLabel, onChange) => {
       const sel = el("select", { id, onchange: (e) => onChange(e.target.value || null) }, [
-        el("option", { value: "", text: allLabel }),
+        allLabel ? el("option", { value: "", text: allLabel }) : null,
         ...options.map(([val, text]) => el("option", { value: val, text })),
       ]);
       sel.value = value ?? "";
@@ -494,13 +503,33 @@
       if (c.more) field.querySelector("select").append(el("option", { disabled: true, text: `… și încă ${nf0.format(c.more)} (primele ${nf0.format(c.values.length)} după numărul de comenzi)` }));
       fields.push(field);
     });
-    bar.hidden = !fields.length;
+    // Afișare: ce se adună, câte rânduri au clasamentele și în ce ordine
+    const dv = v.dash || { measure: "delivered", top: 10, order: "desc" };
+    const hasQty = state.analysis.columns.some((c) => c.role === "quantity");
+    const measures = [["delivered", "Valoare livrată"], ["value", "Valoare (toate statusurile)"], ["count", "Număr de comenzi"], ["qty", "Cantitate livrată"]]
+      .filter(([id]) => (id === "count") || (id === "qty" ? hasQty : meta.hasValue));
+    const shows = [
+      pick("v-measure", "Indicator", dv.measure, measures, null, (x) => setDash({ measure: x })),
+      pick("v-top", "Clasamente", String(dv.top), [["5", "Top 5"], ["10", "Top 10"], ["20", "Top 20"]], null, (x) => setDash({ top: Number(x) })),
+      pick("v-order", "Ordine", dv.order, [["desc", "Cei mai mari întâi"], ["asc", "Cei mai mici întâi"]], null, (x) => setDash({ order: x })),
+    ];
+    const customDash = dv.measure !== "delivered" || dv.top !== 10 || dv.order !== "desc";
+    bar.hidden = false;
     bar.replaceChildren(
-      el("div", { class: "filter-head" }, [
-        el("span", { class: "controls-label", id: "filterTitle", text: "Filtre" }),
-        v.active ? el("button", { type: "button", class: "btn-link", text: "Șterge filtrele", onclick: clearFilters }) : null,
+      fields.length ? el("div", { class: "filter-group" }, [
+        el("div", { class: "filter-head" }, [
+          el("span", { class: "controls-label", id: "filterTitle", text: "Filtre" }),
+          v.active ? el("button", { type: "button", class: "btn-link", text: "Șterge filtrele", onclick: clearFilters }) : null,
+        ]),
+        el("div", { class: "filter-fields", role: "group", "aria-labelledby": "filterTitle" }, fields),
+      ]) : null,
+      el("div", { class: "filter-group" }, [
+        el("div", { class: "filter-head" }, [
+          el("span", { class: "controls-label", id: "showTitle", text: "Afișare (ținută minte în acest browser)" }),
+          customDash ? el("button", { type: "button", class: "btn-link", text: "Revino la implicit", onclick: resetDash }) : null,
+        ]),
+        el("div", { class: "filter-fields", role: "group", "aria-labelledby": "showTitle" }, shows),
       ]),
-      el("div", { class: "filter-fields", role: "group", "aria-labelledby": "filterTitle" }, fields),
     );
     sum.hidden = !v.active;
     sum.replaceChildren(...(v.active ? [
@@ -578,7 +607,7 @@
     const max = Math.max(...items.map((i) => i.value), 0) || 1;
     return el("ol", { class: "hbars" }, items.map((it) => el("li", { class: "hbar" }, [
       el("span", { class: "name", title: it.name }, [it.name, it.flag ? el("span", { class: "flag", title: it.flag, "aria-label": it.flag, text: " ⚠" }) : null]),
-      el("span", { class: "val" }, [money(it.value, cur), opts.share && it.share !== undefined ? el("small", { text: pf.format(it.share) }) : null]),
+      el("span", { class: "val" }, [opts.fmt ? opts.fmt(it.value) : money(it.value, cur), opts.share && it.share !== undefined ? el("small", { text: pf.format(it.share) }) : null]),
       el("span", { class: "track", "aria-hidden": "true" }, el("span", { class: "fill", style: `width:${Math.max(0.5, (it.value / max) * 100)}%;${opts.color ? `background:${opts.color}` : ""}` })),
     ])));
   }
@@ -634,6 +663,7 @@
   }
 
   function drawColumns(points, cur, opts, W, H) {
+    const fmtV = opts.fmt || ((v) => money(v, cur));
     const L = 48, R = 8, T = 24, B = 34;
     const { max, step: tick } = niceScale(Math.max(...points.map((p) => p.value), 0));
     const band = (W - L - R) / points.length;
@@ -659,10 +689,10 @@
       }
       if (i % everyLabel === 0 || p.tag) root.append(svgText(cx, H - B + 18, p.label, "axis-text", "middle"));
       if (p.tag && band >= 46) root.append(svgText(cx, top - 6, p.tag, "value-text-muted", "middle"));
-      const hit = svg("rect", { x: L + band * i, y: T, width: band, height: H - T - B, class: "hit", tabindex: 0, "aria-label": `${p.full || p.label}: ${money(p.value, cur)}` });
-      const onShow = (e) => showTip(e, money(p.value, cur), `${p.full || p.label}${p.note ? " · " + p.note : ""}`);
+      const hit = svg("rect", { x: L + band * i, y: T, width: band, height: H - T - B, class: "hit", tabindex: 0, "aria-label": `${p.full || p.label}: ${fmtV(p.value)}` });
+      const onShow = (e) => showTip(e, fmtV(p.value), `${p.full || p.label}${p.note ? " · " + p.note : ""}`);
       hit.addEventListener("pointermove", onShow);
-      hit.addEventListener("focus", (e) => { const r = hit.getBoundingClientRect(); showTip({ clientX: r.left + r.width / 2, clientY: r.top + 20, target: hit }, money(p.value, cur), p.full || p.label); });
+      hit.addEventListener("focus", (e) => { const r = hit.getBoundingClientRect(); showTip({ clientX: r.left + r.width / 2, clientY: r.top + 20, target: hit }, fmtV(p.value), p.full || p.label); });
       hit.addEventListener("pointerleave", hideTip);
       hit.addEventListener("blur", hideTip);
       root.append(hit);
@@ -677,6 +707,7 @@
   }
 
   function drawLine(points, cur, opts, W, H) {
+    const fmtV = opts.fmt || ((v) => money(v, cur));
     const L = 48, R = 16, T = 18, B = 32;
     const { max, step: tick } = niceScale(Math.max(...points.map((p) => p.value), 0));
     const step = (W - L - R) / (points.length - 1);
@@ -706,7 +737,7 @@
       const p = points[i];
       cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
       dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(p.value)); dot.setAttribute("visibility", "visible");
-      showTip(e, money(p.value, cur), p.full || p.label);
+      showTip(e, fmtV(p.value), p.full || p.label);
     });
     hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
     root.append(hit);
@@ -755,8 +786,23 @@
     });
   }
 
+  // ------------------------------------------------------------------ indicatorul ales, topul, ordinea
+  // Ce se adună (valoare / număr de comenzi / cantitate) îl alege omul; statusul îl dă dashboard-ul
+  // (livrat, pierdut…). Cifrele le calculează serverul (aggregate.ts); aici doar etichetele și formatul.
+  const MEASURE_LABEL = { delivered: "Valoare livrată", value: "Valoare (toate statusurile)", count: "Număr de comenzi", qty: "Cantitate livrată" };
+  const nfQ = new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 3 });
+  const dashView = () => (state.analysis && state.analysis.dashboards.view) || { measure: "delivered", top: 10, order: "desc" };
+  const whatOf = (m) => m === "count" ? "count" : m === "qty" ? "qty" : "value";
+  /** o cifră a indicatorului, de citit: bani cu moneda, „12 comenzi”, cantitate */
+  const fmtWhat = (w, cur) => (v) => w === "value" ? money(v, cur) : w === "count" ? nComenzi(v) : nfQ.format(v);
+  /** aceeași cifră într-o celulă de tabel (fără monedă, care e în antet) */
+  const cellWhat = (w) => (v) => w === "value" ? nf2.format(v) : w === "count" ? nf0.format(v) : nfQ.format(v);
+  const topTitle = (col) => { const v = dashView(); return `${v.order === "asc" ? "Ultimii" : "Top"} ${v.top} după „${col}”`; };
+  const orderNote = () => dashView().order === "asc" ? " De la cel mai mic în sus." : "";
+
   function pDelivered(panel, d, cur) {
-    const x = d.delivered;
+    const x = d.delivered, w = whatOf(dashView().measure);
+    const L = { value: "Venit livrat", count: "Comenzi livrate", qty: "Cantitate livrată" }[w];
     panel.append(head("Venit livrat", x.assumedAll
       ? "Fișierul nu are coloană de status, deci toate comenzile sunt socotite venit."
       : "Doar comenzile cu status Livrată: bani care au intrat efectiv."));
@@ -770,19 +816,21 @@
     if (x.monthly) {
       const vals = x.monthly.series[cur] || [];
       const pts = x.monthly.months.map((m, i) => ({ label: monthShort(m), full: monthLong(m), value: vals[i] || 0 }));
-      grid.append(card("delivered.monthly", "Evoluție pe luni", `Venit livrat pe lună, ${curLabel(cur)}.`, [line(pts, cur, { aria: `Venit livrat pe luni în ${curLabel(cur)}` }),
-        withTable(["Luna", `Venit livrat (${curLabel(cur)})`], pts.map((p) => [p.full, nf2.format(p.value)]), [1])]));
+      grid.append(card("delivered.monthly", "Evoluție pe luni", `${L} pe lună, ${curLabel(cur)}.`, [line(pts, cur, { aria: `${L} pe luni în ${curLabel(cur)}`, fmt: fmtWhat(w, cur) }),
+        withTable(["Luna", `${L} (${curLabel(cur)})`], pts.map((p) => [p.full, cellWhat(w)(p.value)]), [1])]));
     }
     if (x.topProducts) {
       const items = x.topProducts[cur] || [];
-      grid.append(card("delivered.topProducts", `Top după „${state.analysis.meta.productColumn}”`, `După venit livrat, ${curLabel(cur)}.`, [hbars(items, cur, { share: true }),
-        withTable([state.analysis.meta.productColumn, "Venit", "Pondere", "Comenzi"], items.map((i) => [i.name, nf2.format(i.value), pf.format(i.share), i.count]), [1, 2, 3])]));
+      const col = state.analysis.meta.productColumn;
+      grid.append(card("delivered.topProducts", topTitle(col), `După ${L.toLowerCase()}, ${curLabel(cur)}.${orderNote()}`, [hbars(items, cur, { share: true, fmt: fmtWhat(w, cur) }),
+        withTable([col, L, "Pondere", ...(w === "count" ? [] : ["Comenzi"])], items.map((i) => [i.name, cellWhat(w)(i.value), pf.format(i.share), ...(w === "count" ? [] : [i.count])]), [1, 2, 3])]));
     }
     panel.append(grid);
   }
 
   function pLost(panel, d, cur) {
-    const x = d.lost;
+    const x = d.lost, w = whatOf(dashView().measure);
+    const LL = { value: "Venit pierdut", count: "Comenzi pierdute", qty: "Cantitate pierdută" }[w];
     panel.append(head("Venit pierdut", "Comenzile cu status Retur sau Anulată: bani care păreau câștigați, dar n-au mai intrat."));
     if (!x.available) { panel.append(emptyState("Fișierul nu are o coloană de status, deci nu se poate separa venitul pierdut.")); return; }
     const row = curRow(x.byCurrency, cur);
@@ -799,59 +847,66 @@
       { label: "Anulată", value: row.anulata, color: "var(--st-anulata)" },
     ], (v) => money(v, cur))));
     const tc = (x.topCustomers && x.topCustomers[cur]) || [];
-    grid.append(card("lost.topCustomers", `Cele mai mari pierderi pe ${state.analysis.meta.customerColumn || "client"}`, `Retur + Anulată, ${curLabel(cur)}.`, [
-      hbars(tc.map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)" }),
-      withTable([state.analysis.meta.customerColumn || "Client", "Pierdut", "Retur", "Anulată", "Comenzi"], tc.map((t) => [t.name, nf2.format(t.value), nf2.format(t.retur), nf2.format(t.anulata), t.count]), [1, 2, 3, 4]),
+    const col = state.analysis.meta.customerColumn || "client";
+    const C = cellWhat(w);
+    grid.append(card("lost.topCustomers", `${dashView().order === "asc" ? "Cele mai mici" : "Cele mai mari"} pierderi pe ${col}`, `${LL}, retur + anulată, ${curLabel(cur)}.`, [
+      hbars(tc.map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)", fmt: fmtWhat(w, cur) }),
+      withTable([state.analysis.meta.customerColumn || "Client", LL, "Retur", "Anulată", ...(w === "count" ? [] : ["Comenzi"])], tc.map((t) => [t.name, C(t.value), C(t.retur), C(t.anulata), ...(w === "count" ? [] : [t.count])]), [1, 2, 3, 4]),
     ]));
     panel.append(grid);
   }
 
   function pMonths(panel, d, cur) {
-    const x = d.months;
-    panel.append(head("Cea mai bună și cea mai slabă lună", "După venitul livrat din fiecare lună. Lunile cu comenzi, dar fără nimic livrat, intră cu 0."));
+    const x = d.months, m0 = dashView().measure, w = whatOf(m0), F = fmtWhat(w, cur), C = cellWhat(w);
+    const ML = MEASURE_LABEL[m0];
+    const deliveredLike = m0 === "delivered" || m0 === "qty";
+    const zeroText = deliveredLike ? "nimic livrat" : m0 === "count" ? "nicio comandă" : "valoare 0";
+    panel.append(head("Cea mai bună și cea mai slabă lună", `După ${ML.toLowerCase()} din fiecare lună.${deliveredLike ? " Lunile cu comenzi, dar fără nimic livrat, intră cu 0." : ""}`));
     if (!x.available) { panel.append(emptyState("Fișierul nu are o coloană de dată pe care s-o pot citi, deci nu pot compara lunile.")); return; }
     const row = x.byCurrency.find((b) => b.currency === cur);
     if (!row) { panel.append(emptyState(`Nu există comenzi în ${curLabel(cur)}.`)); return; }
     const byMonth = Object.fromEntries(row.months.map((m) => [m.month, m]));
     const bestM = byMonth[row.best[0]], worstM = byMonth[row.worst[0]];
     const k = el("div", { class: "kpis" });
-    k.append(kpi("Cea mai bună lună", row.best.map(monthLong).join(", "), null, money(bestM.delivered, cur), { hero: true }));
-    k.append(kpi("Cea mai slabă lună", row.worst.map(monthLong).join(", "), null, [money(worstM.delivered, cur), worstM.zeroDelivered ? " · nicio comandă livrată" : ""]));
+    k.append(kpi("Cea mai bună lună", row.best.map(monthLong).join(", "), null, F(bestM.amount), { hero: true }));
+    k.append(kpi("Cea mai slabă lună", row.worst.map(monthLong).join(", "), null, [F(worstM.amount), worstM.zero ? ` · ${zeroText}` : ""]));
     const withChange = row.months.filter((m) => m.change !== null);
     const lastM = row.months[row.months.length - 1];
     if (lastM.change !== null) {
       const up = lastM.change >= 0;
-      k.append(kpi(`Ultima lună (${monthLong(lastM.month)})`, nf2.format(lastM.delivered), cur, [
+      k.append(kpi(`Ultima lună (${monthLong(lastM.month)})`, C(lastM.amount), w === "value" ? cur : null, [
         el("span", { class: `delta ${up ? "up" : "down"}`, html: up ? ICON.up : ICON.down }),
         ` ${up ? "+" : ""}${pf.format(lastM.change)} față de luna anterioară`,
       ]));
     }
-    k.append(kpi("Luni analizate", nf0.format(row.months.length), null, withChange.length ? `${row.months.filter((m) => m.zeroDelivered).length} fără livrări` : null));
+    const nZero = row.months.filter((m) => m.zero).length;
+    k.append(kpi("Luni analizate", nf0.format(row.months.length), null, withChange.length ? `${nZero} ${deliveredLike ? "fără livrări" : "cu 0"}` : null));
     panel.append(k);
 
     const best = new Set(row.best), worst = new Set(row.worst);
     const pts = row.months.map((m) => ({
-      key: m.month, label: monthShort(m.month), full: monthLong(m.month), value: m.delivered,
+      key: m.month, label: monthShort(m.month), full: monthLong(m.month), value: m.amount,
       color: best.has(m.month) ? "var(--st-livrata)" : worst.has(m.month) ? "var(--st-anulata)" : "var(--series-muted)",
       tag: best.has(m.month) ? "maxim" : worst.has(m.month) ? "minim" : (m.incomplete ? "incompletă" : ""),
-      note: m.incomplete ? "lună incompletă" : m.zeroDelivered ? "nicio livrare" : "",
+      note: m.incomplete ? "lună incompletă" : m.zero ? zeroText : "",
     }));
     const notes = [];
     if (x.incompleteMonth && byMonth[x.incompleteMonth]) notes.push(el("p", { class: "note-line" }, [el("span", { class: "pill warn", text: "lună incompletă" }), ` ${monthLong(x.incompleteMonth)}: datele se opresc pe ${dateRo(x.lastDate)}, deci luna nu e comparabilă cu celelalte.`]));
-    const zero = row.months.filter((m) => m.zeroDelivered).map((m) => monthLong(m.month));
-    if (zero.length) notes.push(el("p", { class: "note-line" }, [el("span", { class: "pill bad", text: "0 livrări" }), ` ${zero.join(", ")}: au existat comenzi, dar niciuna livrată.`]));
-    panel.append(card("months.chart", `Venit livrat pe lună (${curLabel(cur)})`, "Verde = cea mai bună lună, roșu = cea mai slabă, gri = restul.", [
-      columns(pts, cur, { aria: `Venit livrat pe luni în ${curLabel(cur)}; cea mai bună ${row.best.map(monthLong).join(", ")}, cea mai slabă ${row.worst.map(monthLong).join(", ")}` }),
+    const zero = row.months.filter((m) => m.zero).map((m) => monthLong(m.month));
+    if (zero.length) notes.push(el("p", { class: "note-line" }, [el("span", { class: "pill bad", text: deliveredLike ? "0 livrări" : "0" }), ` ${zero.join(", ")}: ${deliveredLike ? "au existat comenzi, dar niciuna livrată." : "indicatorul e 0 în aceste luni."}`]));
+    panel.append(card("months.chart", `${ML} pe lună (${curLabel(cur)})`, "Verde = cea mai bună lună, roșu = cea mai slabă, gri = restul.", [
+      columns(pts, cur, { aria: `${ML} pe luni în ${curLabel(cur)}; cea mai bună ${row.best.map(monthLong).join(", ")}, cea mai slabă ${row.worst.map(monthLong).join(", ")}`, fmt: F }),
       ...notes,
-      withTable(["Luna", "Venit livrat", "Comenzi", "Față de luna anterioară"], row.months.map((m) => [
-        monthLong(m.month) + (m.incomplete ? " (incompletă)" : ""), nf2.format(m.delivered), m.orders, m.change === null ? "—" : `${m.change >= 0 ? "+" : ""}${pf.format(m.change)}`,
-      ]), [1, 2, 3]),
+      withTable(["Luna", ML, ...(m0 === "count" ? [] : ["Comenzi"]), "Față de luna anterioară"], row.months.map((m) => [
+        monthLong(m.month) + (m.incomplete ? " (incompletă)" : ""), C(m.amount), ...(m0 === "count" ? [] : [m.orders]), m.change === null ? "—" : `${m.change >= 0 ? "+" : ""}${pf.format(m.change)}`,
+      ]), m0 === "count" ? [1, 2] : [1, 2, 3]),
     ]));
   }
 
   function pTop(panel, d, cur) {
-    const x = d.top;
-    panel.append(head("Top clienți și produse", x.basis === "livrat" ? `După venitul livrat, ${curLabel(cur)}. Ponderea e din totalul livrat în aceeași monedă.` : `După valoarea tuturor comenzilor, ${curLabel(cur)}.`));
+    const x = d.top, m0 = dashView().measure, w = whatOf(m0);
+    const basis = !state.analysis.meta.hasStatus && m0 === "delivered" ? "valoarea tuturor comenzilor (fișierul nu are status)" : MEASURE_LABEL[m0].toLowerCase();
+    panel.append(head("Top clienți și produse", `După ${basis}, ${curLabel(cur)}. Ponderea e din totalul în aceeași monedă.${orderNote()}`));
     if (!x.customers && !x.products) { panel.append(emptyState("Nu am găsit coloane de tip categorie (client, produs…). Poți marca una din „Ce am înțeles din fișier”.")); return; }
     const conflictNames = new Set(x.conflicts.flatMap((c) => c.names));
     if (x.conflicts.length) {
@@ -859,9 +914,9 @@
         el("span", { text: `Atenție: ${x.conflicts.map((c) => `ID-ul ${c.id}`).join(", ")} apare de mai multe ori cu conținut diferit. Rândurile au fost păstrate, deci ${[...conflictNames].join(", ")} ${conflictNames.size === 1 ? "poate avea" : "pot avea"} valori umflate. Sunt marcate cu ⚠.` })]));
     }
     const grid = el("div", { class: "grid-2" });
-    const mk = (id, title, items) => card(id, `Top după „${title}”`, null, [
-      hbars(items.map((i) => ({ ...i, flag: conflictNames.has(i.name) ? "conține un ID duplicat cu conținut diferit" : null })), cur, { share: true }),
-      withTable([title, "Venit", "Pondere", "Comenzi"], items.map((i) => [i.name, nf2.format(i.value), pf.format(i.share), i.count]), [1, 2, 3]),
+    const mk = (id, title, items) => card(id, topTitle(title), null, [
+      hbars(items.map((i) => ({ ...i, flag: conflictNames.has(i.name) ? "conține un ID duplicat cu conținut diferit" : null })), cur, { share: true, fmt: fmtWhat(w, cur) }),
+      withTable([title, MEASURE_LABEL[m0], "Pondere", ...(w === "count" ? [] : ["Comenzi"])], items.map((i) => [i.name, cellWhat(w)(i.value), pf.format(i.share), ...(w === "count" ? [] : [i.count])]), [1, 2, 3]),
     ]);
     if (x.customers) grid.append(mk("top.customers", x.customerColumn, x.customers[cur] || []));
     if (x.products) grid.append(mk("top.products", x.productColumn, x.products[cur] || []));
@@ -869,7 +924,8 @@
   }
 
   function pHealth(panel, d, cur) {
-    const x = d.health;
+    const x = d.health, w = whatOf(dashView().measure);
+    const HL = { value: "Valoare", count: "Comenzi", qty: "Cantitate" }[w];
     panel.append(head("Starea comenzilor", "Cât din ce se comandă ajunge livrat și cât rămâne blocat sau se pierde."));
     if (!x.available) { panel.append(emptyState("Fișierul nu are o coloană de status, deci nu pot calcula ratele de retur și anulare.")); return; }
     const k = el("div", { class: "kpis" });
@@ -884,9 +940,10 @@
     grid.append(card("health.count", "Comenzi pe status", "Număr de comenzi.", [
       ...stackBar(statuses.map((s) => ({ label: s.status, value: s.count, color: statusColor(s.status) })), (v) => `${nf0.format(v)} com.`),
     ]));
-    grid.append(card("health.value", `Valoare pe status (${curLabel(cur)})`, "Unde se află banii.", [
-      ...stackBar(statuses.map((s) => ({ label: s.status, value: s.values[cur] || 0, color: statusColor(s.status) })), (v) => money(v, cur)),
-      withTable(["Status", "Comenzi", "Pondere", `Valoare (${curLabel(cur)})`], statuses.map((s) => [s.status, s.count, pf.format(s.share), nf2.format(s.values[cur] || 0)]), [1, 2, 3]),
+    const sub = { value: "Unde se află banii.", count: "Comenzile în această monedă.", qty: "Câtă cantitate e în fiecare status." }[w];
+    grid.append(card("health.value", `${HL} pe status (${curLabel(cur)})`, sub, [
+      ...stackBar(statuses.map((s) => ({ label: s.status, value: s.values[cur] || 0, color: statusColor(s.status) })), fmtWhat(w, cur)),
+      withTable(["Status", "Comenzi", "Pondere", `${HL} (${curLabel(cur)})`], statuses.map((s) => [s.status, s.count, pf.format(s.share), cellWhat(w)(s.values[cur] || 0)]), [1, 2, 3]),
     ]));
     panel.append(grid);
   }
@@ -896,6 +953,7 @@
   // Ce e pe rânduri / coloane și ce se calculează; calculul îl face serverul (backend/core/pivot.ts).
   function pivotQuery(spec, extra = {}) {
     const q = new URLSearchParams({ id: state.id });
+    if (!spec && myDash().measure) q.set("measure", myDash().measure);   // pivotul implicit, pe indicatorul ales
     if (spec) {
       q.set("rows", spec.rows); q.set("cols", spec.cols ?? "none"); q.set("measure", spec.measure);
       if (state.currency !== null) q.set("currency", state.currency);
@@ -945,6 +1003,7 @@
       const pick = (label, key, options, includeNone) => {
         const sel = el("select", { id: `pv-${key}`, onchange: (e) => {
           const v = e.target.value;
+          if (key === "measure") return setDash({ measure: v });   // același indicator peste tot
           state.pivot = { ...state.pivot, [key]: key === "cols" && v === "none" ? null : v };
           if (state.pivot.cols && state.pivot.cols === state.pivot.rows) state.pivot.cols = null;
           renderPanel();
@@ -1098,21 +1157,24 @@
     if (sc) k.append(kpi("Valoare medie pe comandă", nf2.format(sc.avg), cur, `mediana: ${money(sc.median, cur)}`));
     if (lost) k.append(kpi(`Venit pierdut (${curLabel(cur)})`, nf2.format(lost.lost), cur, `retur ${money(lost.retur, cur)} · anulat ${money(lost.anulata, cur)}`));
     const kids = [k];
+    const rw = whatOf((d.view || {}).measure || "delivered");
+    const rL = { value: "Venit livrat", count: "Comenzi livrate", qty: "Cantitate livrată" }[rw];
     if (d.delivered.monthly && !rep.month) {
       const vals = d.delivered.monthly.series[cur] || [];
       const pts = d.delivered.monthly.months.map((mm, i) => ({ label: monthShort(mm), full: monthLong(mm), value: vals[i] || 0 }));
-      kids.push(el("h3", { text: `Venit livrat pe lună (${curLabel(cur)})` }), line(pts, cur, { aria: `Venit livrat pe luni în ${curLabel(cur)}` }));
+      kids.push(el("h3", { text: `${rL} pe lună (${curLabel(cur)})` }), line(pts, cur, { aria: `${rL} pe luni în ${curLabel(cur)}`, fmt: fmtWhat(rw, cur) }));
       if (d.months.incompleteMonth) kids.push(el("p", { class: "note-line", text: `${monthLong(d.months.incompleteMonth)} e lună incompletă: datele se opresc pe ${dateRo(d.months.lastDate)}.` }));
     }
     body.append(section("Cifre cheie", ...kids));
 
     // 2. top clienți și produse
     const tops = [];
-    const topList = (title, items) => el("div", { class: "report-col" }, [el("h3", { text: `Top după „${title}”` }), items.length ? hbars(items, cur, { share: true }) : emptyState("Fără date în această monedă.")]);
+    const rv = d.view || { measure: "delivered", top: 10, order: "desc" };
+    const topList = (title, items) => el("div", { class: "report-col" }, [el("h3", { text: `${rv.order === "asc" ? "Ultimii" : "Top"} ${rv.top} după „${title}”` }), items.length ? hbars(items, cur, { share: true, fmt: fmtWhat(whatOf(rv.measure), cur) }) : emptyState("Fără date în această monedă.")]);
     if (d.top.customers) tops.push(topList(d.top.customerColumn, d.top.customers[cur] || []));
     if (d.top.products) tops.push(topList(d.top.productColumn, d.top.products[cur] || []));
     const hidT = new Set(hiddenTabs());   // dashboard-urile ascunse de om lipsesc și din raport
-    if (tops.length && !hidT.has("top")) body.append(section(d.top.basis === "livrat" ? "Top clienți și produse (după venit livrat)" : "Top clienți și produse", el("div", { class: "grid-2" }, tops)));
+    if (tops.length && !hidT.has("top")) body.append(section(`Top clienți și produse (după ${MEASURE_LABEL[rv.measure].toLowerCase()})`, el("div", { class: "grid-2" }, tops)));
 
     // 3. pivotul ales
     if (pivot && !hidT.has("pivot")) {
@@ -1125,7 +1187,7 @@
     if (lost && !hidT.has("lost")) {
       lostKids.push(el("p", {}, `Retur + anulare: ${money(lost.lost, cur)} (${pf.format(lost.share)} din valoarea tuturor comenzilor în ${curLabel(cur)}) · ${nComenzi(d.lost.counts.retur)} returnate, ${nf0.format(d.lost.counts.anulata)} anulate.`));
       const tc = (d.lost.topCustomers && d.lost.topCustomers[cur]) || [];
-      if (tc.length) lostKids.push(el("h3", { text: `Cele mai mari pierderi pe „${m.customerColumn || "client"}”` }), hbars(tc.slice(0, 5).map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)" }));
+      if (tc.length) lostKids.push(el("h3", { text: `${rv.order === "asc" ? "Cele mai mici" : "Cele mai mari"} pierderi pe „${m.customerColumn || "client"}”` }), hbars(tc.slice(0, 5).map((t) => ({ name: t.name, value: t.value })), cur, { color: "var(--st-anulata)", fmt: fmtWhat(rw, cur) }));
     } else if (!lost) lostKids.push(el("p", { text: "Fișierul nu are o coloană de status, deci venitul pierdut nu se poate separa." }));
     const r = rep.report;
     const cleaned = [

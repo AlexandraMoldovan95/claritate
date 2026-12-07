@@ -204,7 +204,7 @@ export function createApp(deps: Deps) {
       ? buildDashboards(subset, {
           hasStatus: analysis.meta.hasStatus, hasDate: analysis.meta.hasDate,
           customer: analysis.meta.customerColumn ?? undefined, product: analysis.meta.productColumn ?? undefined,
-        })
+        }, analysis.view?.dash)
       : analysis.dashboards;
     return c.json({ month, months, meta: analysis.meta, report: analysis.report, dashboards, orders: subset.length });
   });

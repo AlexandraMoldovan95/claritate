@@ -5,7 +5,7 @@
 
 import { analyze, type Analysis } from "./analyze.js";
 import type { CleanRecord } from "./clean.js";
-import { buildDashboards } from "./aggregate.js";
+import { buildDashboards, DEFAULT_DASH, MEASURE_IDS, type DashOptions, type Measure } from "./aggregate.js";
 import { ROLE_LABELS, type Role } from "./detect.js";
 
 /** Filtrele: perioadă (luni AAAA-LL, inclusiv capetele), status și câte o valoare pe coloane de categorie. */
@@ -19,14 +19,18 @@ export interface ViewOptions {
   hide: number[];
   /** ce rânduri intră în calcul; nu se salvează nici în browser (la redeschidere pornești de la tot fișierul) */
   filters: Filters;
+  /** indicatorul (ce se adună), câte rânduri au clasamentele (5/10/20) și ordinea lor */
+  dash: DashOptions;
 }
 
 export const NO_FILTERS: Filters = { from: null, to: null, status: null, cats: {} };
-export const DEFAULT_VIEW: ViewOptions = { roles: {}, hide: [], filters: NO_FILTERS };
+export const DEFAULT_VIEW: ViewOptions = { roles: {}, hide: [], filters: NO_FILTERS, dash: DEFAULT_DASH };
+const TOPS = [5, 10, 20];
 
 /** Ce primește pagina ca să-și facă filtrele, și ce s-a aplicat. */
 export interface ViewInfo {
   filters: Filters;                 // filtrele aplicate (cele nevalide pentru acest fișier, scoase)
+  dash: DashOptions;                // indicatorul, topul și ordinea folosite
   active: boolean;
   orders: number; total: number;    // câte comenzi au rămas după filtre, din câte
   noDate: number;                   // comenzi fără dată, lăsate pe dinafară de filtrul de perioadă
@@ -55,7 +59,10 @@ export function parseView(raw: unknown): ViewOptions {
   const hide = Array.isArray(v.hide)
     ? [...new Set(v.hide.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 1000))].slice(0, MAX_COLUMNS)
     : [];
-  return { roles, hide, filters: parseFilters(v.filters) };
+  const measure = typeof v.measure === "string" && (MEASURE_IDS as string[]).includes(v.measure) ? v.measure as Measure : DEFAULT_DASH.measure;
+  const top = typeof v.top === "number" && TOPS.includes(v.top) ? v.top : DEFAULT_DASH.top;
+  const order = v.order === "asc" ? "asc" : "desc";
+  return { roles, hide, filters: parseFilters(v.filters), dash: { measure, top, order } };
 }
 
 function parseFilters(raw: unknown): Filters {
@@ -137,12 +144,15 @@ export function analyzeView(raw: string, filename: string, stored: Record<string
   const all = res.records;
   const f = applyFilters(a, all, view.filters);
   const active = f.records.length !== all.length || !!(f.filters.from || f.filters.to || f.filters.status || Object.keys(f.filters.cats).length);
-  if (active) {
+  // fără valori în fișier, indicatorii de bani nu au sens: rămâne numărul de comenzi
+  const dash: DashOptions = !a.meta.hasValue && (view.dash.measure === "delivered" || view.dash.measure === "value") ? { ...view.dash, measure: "count" } : view.dash;
+  const custom = dash.measure !== DEFAULT_DASH.measure || dash.top !== DEFAULT_DASH.top || dash.order !== DEFAULT_DASH.order;
+  if (active || custom) {
     a.dashboards = buildDashboards(f.records, {
       hasStatus: a.meta.hasStatus, hasDate: a.meta.hasDate,
       customer: a.meta.customerColumn ?? undefined, product: a.meta.productColumn ?? undefined,
-    });
+    }, dash);
   }
-  a.view = { filters: f.filters, active, orders: f.records.length, total: all.length, noDate: f.noDate, options: filterOptions(a, all) };
+  a.view = { filters: f.filters, dash, active, orders: f.records.length, total: all.length, noDate: f.noDate, options: filterOptions(a, all) };
   return { analysis: a, records: f.records };
 }
